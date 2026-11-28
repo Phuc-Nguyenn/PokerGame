@@ -94,6 +94,8 @@ std::string ConnectionErrorCategory::message(int ev) const {
     return "Failed to write HTTP request";
   case ConnectionError::ReadFailed:
     return "Failed to read HTTP response";
+  case ConnectionError::AlreadyConnected:
+    return "Already connected";
   default:
     return "Unknown error";
   }

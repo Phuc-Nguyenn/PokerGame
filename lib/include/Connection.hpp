@@ -1,4 +1,5 @@
 #pragma once
+#include "Error.hpp"
 #include <boost/asio/any_io_executor.hpp>
 #include <boost/asio/awaitable.hpp>
 #include <boost/asio/executor.hpp>
@@ -11,7 +12,6 @@
 #include <boost/beast/http/fields.hpp>
 #include <boost/beast/http/span_body.hpp>
 #include <boost/beast/http/vector_body.hpp>
-#include "Error.hpp"
 #include <boost/core/noncopyable.hpp>
 #include <boost/system/detail/error_code.hpp>
 #include <expected>
@@ -20,10 +20,10 @@
 
 class Connection : private boost::noncopyable {
 public:
-  Connection(boost::asio::any_io_executor executor, std::string host,
-             std::uint16_t port);
+  Connection(boost::asio::any_io_executor executor, std::string host, std::uint16_t port);
 
-  std::expected<std::vector<std::byte>, poker::errors::AppError> SendRecv(std::span<std::byte> payload, std::string_view path);
+  std::expected<std::vector<std::byte>, poker::errors::AppError>
+  SendRecv(std::span<std::byte> payload, std::string_view path);
 
   boost::asio::any_io_executor executor_;
   boost::asio::ip::tcp::resolver resolver_;

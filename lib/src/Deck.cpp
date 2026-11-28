@@ -12,21 +12,16 @@ Deck::Deck() : rd_{}, gen_{rd_()} {
   }
 }
 
-void Deck::Reset() {
-  ResetDeck();
-}
+void Deck::Reset() { ResetDeck(); }
 
-std::uint8_t Deck::GetNumCardsLeft() {
-  return numCardsLeft_;
-}
+std::uint8_t Deck::GetNumCardsLeft() { return numCardsLeft_; }
 
 void Deck::ResetDeck() {
-  std::ranges::for_each(deck_, [](auto& inDeck){inDeck = true;}, &DeckCard::inDeck);
+  std::ranges::for_each(deck_, [](auto &inDeck) { inDeck = true; }, &DeckCard::inDeck);
   numCardsLeft_ = DECK_SIZE;
 }
 
-std::expected<std::pair<Card, Card>, errors::AppError>
-Deck::DealTwoCards() {
+std::expected<std::pair<Card, Card>, errors::AppError> Deck::DealTwoCards() {
   std::pair<Card, Card> cards;
   {
     auto result = DrawRandomCard();
@@ -46,7 +41,7 @@ Deck::DealTwoCards() {
 std::expected<Card, errors::AppError> Deck::DrawRandomCard() {
   PRECOND(numCardsLeft_ >= 0, numCardsLeft_);
   PRECOND(numCardsLeft_ <= 52, numCardsLeft_);
-  
+
   if (numCardsLeft_ == 0) {
     return std::unexpected(errors::AppError(
         errors::SimError::NoCardsLeft,
@@ -55,7 +50,7 @@ std::expected<Card, errors::AppError> Deck::DrawRandomCard() {
 
   std::uniform_int_distribution<std::uint8_t> distr(0, numCardsLeft_ - 1);
   auto randNthCard = distr(gen_);
-  
+
   ASSERT(randNthCard >= 0, randNthCard)
   ASSERT(randNthCard < DECK_SIZE, randNthCard);
 

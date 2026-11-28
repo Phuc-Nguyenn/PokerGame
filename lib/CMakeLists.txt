@@ -12,7 +12,9 @@ add_library(PokerSimLib STATIC
 	src/Common.cpp
 	src/Connection.cpp
 	src/Deck.cpp
-	src/Player.cpp
+	src/Player/PlayerBase.cpp
+	src/Player/HttpPlayer.cpp
+	src/Player/PlayerStub.cpp
 	src/PokerGame.cpp
 	src/Serializer.cpp
 	errors/Error.cpp
@@ -21,6 +23,8 @@ add_library(PokerSimLib STATIC
 target_include_directories(PokerSimLib PUBLIC 
 ${CMAKE_CURRENT_SOURCE_DIR}/3rdparty
 ${CMAKE_CURRENT_SOURCE_DIR}/include
+${CMAKE_CURRENT_SOURCE_DIR}/include/Player
+${CMAKE_CURRENT_SOURCE_DIR}/include/Player/detail
 ${CMAKE_CURRENT_SOURCE_DIR}/errors
 )
 

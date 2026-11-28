@@ -1,23 +1,21 @@
 {
 	"hostname": "127.0.0.1",
 	"port": 12700,
+	"bb": 2,
+	"sb": 1,
+	"initial_money": 100,
 	"players": [
 		{
-			"name": "Jasmin",
-			"hostname": "127.0.0.1",
-			"port": 12701
+			"type": "stub",
+			"name": "Jasmin"
 		},
 		{
-			"name": "Phuc",
-			"hostname": "127.0.0.1",
-			"port": 12702
+			"type": "stub",
+			"name": "Phuc"
 		},
 		{
-			"name": "Khang",
-			"hostname": "127.0.0.1",
-			"port": 12703
+			"type": "stub",
+			"name": "Khang"
 		}
-	],
-	"bb": 2,
-	"sb": 1
+	]
 }

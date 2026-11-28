@@ -81,8 +81,7 @@ std::optional<std::string> Serialize(Card c) {
   return std::string{*rank} + std::string{*suit};
 }
 
-std::vector<std::byte>
-JsonSerializer::Serialize(const poker::common::RoundState &state) {
+std::vector<std::byte> JsonSerializer::Serialize(const poker::common::RoundState &state) {
   SPDLOG_DEBUG("Serializing state");
   nlohmann::json json;
   json["board"] = {};
@@ -112,8 +111,7 @@ JsonSerializer::Serialize(const poker::common::RoundState &state) {
   return std::vector<std::byte>(ptr, ptr + binary.size());
 }
 
-std::optional<poker::common::Action>
-JsonSerializer::Deserialize(std::span<std::byte> payload) {
+std::optional<poker::common::Action> JsonSerializer::Deserialize(std::span<std::byte> payload) {
   SPDLOG_DEBUG("Deserializing payload");
   nlohmann::json json = nlohmann::json::parse(payload);
   SPDLOG_DEBUG("Json parsed payload into=[{}]", json.dump());

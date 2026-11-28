@@ -30,19 +30,18 @@ public:
   std::expected<std::pair<Card, Card>, errors::AppError> DealTwoCards();
 
   std::expected<Card, errors::AppError> DrawRandomCard();
-  
+
   void Reset();
 
   std::uint8_t GetNumCardsLeft();
 
   using IthCard = std::array<Card, DECK_SIZE>::size_type;
-  
+
 #ifndef UNIT_TEST
 private:
 #else
 public:
 #endif
-
 
   struct DeckCard {
     Card value;
@@ -52,17 +51,14 @@ public:
   using DeckType = std::array<DeckCard, DECK_SIZE>;
   DeckType deck_{};
   static constexpr Card CardAtIdx(Deck::IthCard ith) {
-    return Card{static_cast<Suit>((ith / 4) + 1),
-                static_cast<Rank>((ith % 13) + 1)};
+    return Card{static_cast<Suit>((ith / 4) + 1), static_cast<Rank>((ith % 13) + 1)};
   };
 
-  static constexpr DeckType::iterator GetNthCardInDeck(DeckType& deck, IthCard card) {
+  static constexpr DeckType::iterator GetNthCardInDeck(DeckType &deck, IthCard card) {
     std::uint8_t count = 0;
     return std::ranges::find_if(
         deck,
-        [&count = count, &nth = card](const bool &inDeck) {
-          return inDeck && count++ == nth;
-        },
+        [&count = count, &nth = card](const bool &inDeck) { return inDeck && count++ == nth; },
         &DeckCard::inDeck);
   }
 

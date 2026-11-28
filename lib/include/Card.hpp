@@ -3,13 +3,7 @@
 #include <ostream>
 namespace poker {
 
-enum class Suit : std::uint8_t {
-  Unassigned = 0,
-  Spades,
-  Clubs,
-  Diamond,
-  Hearts
-};
+enum class Suit : std::uint8_t { Unassigned = 0, Spades, Clubs, Diamond, Hearts };
 
 std::ostream &operator<<(std::ostream &o, Suit s);
 
@@ -39,9 +33,7 @@ struct Card {
 
 std::ostream &operator<<(std::ostream &o, Card c);
 
-
-constexpr inline std::array<std::uint8_t, 14> rankToPrimeLut = {0, 2, 3, 5, 7,11, 13, 17, 19, 23, 29, 31, 37, 41};
-
-
+constexpr inline std::array<std::uint8_t, 14> rankToPrimeLut = {0,  2,  3,  5,  7,  11, 13,
+                                                                17, 19, 23, 29, 31, 37, 41};
 
 } // namespace poker
