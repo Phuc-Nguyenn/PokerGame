@@ -1,4 +1,5 @@
 #include "PlayerBase.hpp"
+#include "Contract.hpp"
 #include "GameConfig.hpp"
 
 #include <algorithm>
@@ -17,9 +18,12 @@ PlayerBase::PlayerBase(std::string_view name, const config::GameConfig &gameConf
 std::expected<void, errors::AppError> PlayerBase::NotifyEvent(events::GameEvent event) {
   if (const auto *showdown = std::get_if<events::ShowdownResult>(&event)) {
     const auto me = std::ranges::find_if(showdown->playersSnapshot, [this](std::string_view id) { return id == player_id_; }, &PlayerSnapshot::id);
-    const common::TMoney winnings = (me != showdown->playersSnapshot.end()) ? me->moneyWon : roundWinnings_;
-    SPDLOG_DEBUG("showdown_event_received player_id={} pot={} players={} winnings={} total_money={}", player_id_, showdown->stateSnapshot.pot,
-                 showdown->playersSnapshot.size(), winnings, money_);
+    const common::TMoney winnings = (me != showdown->playersSnapshot.end()) ? me->moneyWon : 0;
+
+    ASSERT(winnings == roundWinnings_, "player snapshot winnings == member roundWinnings_");
+
+    SPDLOG_DEBUG("showdown_event_received player_id=[{}] pot=[{}] winnings=[{}] player_total_money=[{}]", player_id_,
+                 showdown->stateSnapshot.pot, winnings, money_);
   }
   return {};
 }
@@ -42,7 +46,7 @@ bool PlayerBase::SetCurrentBet(common::TMoney newCurrentBet) {
   return newCurrentBet <= money_;
 }
 
-void PlayerBase::ResetRoundState() {
+void PlayerBase::ResetRoundState() {  
   holeCards_.reset();
   roundWinnings_ = 0;
   currentBet_ = 0;

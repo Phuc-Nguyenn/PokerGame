@@ -2,6 +2,7 @@
 #include "Common.hpp"
 #include "Deck.hpp"
 #include "Error.hpp"
+#include "Evaluator.hpp"
 #include "GameConfig.hpp"
 #include "HttpPlayer.hpp"
 #include "PlayerBase.hpp"
@@ -118,7 +119,7 @@ std::expected<AppConfig, errors::AppError> PokerGame::ReadConfig(const boost::fi
           cfg.players.push_back(std::move(*new_player));
         }
 
-        SPDLOG_INFO("config_loaded path={} players={}", file.string(), cfg.game.number_of_players);
+        SPDLOG_INFO("config_loaded path=[{}] players=[{}]", file.string(), cfg.game.number_of_players);
         return cfg;
       });
 }
@@ -129,7 +130,7 @@ std::expected<void, errors::AppError> PokerGame::Init(const boost::filesystem::p
     return std::unexpected(parsed.error());
   }
 
-  SPDLOG_INFO("config_parsed path={}", file.string());
+  SPDLOG_INFO("config_parsed path=[{}]", file.string());
   config_ = std::move(parsed->game);
 
   players_.reserve(parsed->players.size());
@@ -198,7 +199,7 @@ std::expected<void, errors::AppError> PokerGame::PostBlinds() {
 
   state_.lastRaiseTo = bbAmount;
 
-  SPDLOG_DEBUG("blinds_posted sb_player={} sb={} bb_player={} bb={}", sbPlayer.GetPlayerId(), sbAmount, bbPlayer.GetPlayerId(), bbAmount);
+  SPDLOG_DEBUG("blinds_posted sb_player=[{}] sb=[{}] bb_player=[{}] bb=[{}]", sbPlayer.GetPlayerId(), sbAmount, bbPlayer.GetPlayerId(), bbAmount);
 
   return {};
 }
@@ -264,19 +265,24 @@ std::expected<common::Action, errors::AppError> PokerGame::isValidAction(const P
     return action;
   case common::Command::CheckCall:
     if (!player.HasMoney(state.lastRaiseTo)) {
-      return std::unexpected(errors::AppError(errors::ClientError::NotEnoughMoney,
-                                              std::format("player does not have enough money to call. required amount=[{}]", state.lastRaiseTo)));
+      return std::unexpected(
+          errors::AppError(errors::ClientError::NotEnoughMoney,
+                           std::format("player does not have enough money to call. player_id=[{}] money=[{}] required_amount=[{}]",
+                                       player.GetPlayerId(), player.GetMoney(), state.lastRaiseTo)));
     }
     break;
   case common::Command::Raise:
     if (action.amount < config.bb) {
-      return std::unexpected(errors::AppError(errors::ClientError::RaiseLessThanBB,
-                                              std::format("raise amount is below big blind. amount=[{}] bb=[{}]", action.amount, config.bb)));
+      return std::unexpected(
+          errors::AppError(errors::ClientError::RaiseLessThanBB,
+                           std::format("raise amount is below big blind. player_id=[{}] money=[{}] amount=[{}] bb=[{}]",
+                                       player.GetPlayerId(), player.GetMoney(), action.amount, config.bb)));
     }
     if (action.amount < 2 * state.lastRaiseTo) {
       return std::unexpected(
           errors::AppError(errors::ClientError::RaiseLessThanPrevRaise,
-                           std::format("raise amount is below minimum raise. amount=[{}] min raise=[{}]", action.amount, 2 * state.lastRaiseTo)));
+                           std::format("raise amount is below minimum raise. player_id=[{}] money=[{}] amount=[{}] min_raise=[{}]",
+                                       player.GetPlayerId(), player.GetMoney(), action.amount, 2 * state.lastRaiseTo)));
     }
     break;
   }
@@ -288,16 +294,22 @@ std::expected<void, errors::AppError> PokerGame::DoAction(PlayerBase &player, co
   switch (action.command) {
   case common::Command::Fold:
     player.FoldRound();
+    SPDLOG_DEBUG("player_action player_id=[{}] command=[fold] money=[{}]", player.GetPlayerId(), player.GetMoney());
     break;
   case common::Command::CheckCall: {
     auto hasEnoughMoney = player.SetCurrentBet(state_.lastRaiseTo);
-    ASSERT(hasEnoughMoney, "not enough money to check/call. should've checked in IsValidAction()");
+    ASSERT(hasEnoughMoney,
+           std::format("player_id=[{}] money=[{}] required_amount=[{}]", player.GetPlayerId(), player.GetMoney(), state_.lastRaiseTo));
+    SPDLOG_DEBUG("player_action player_id=[{}] command=[check_call] current_bet=[{}] money=[{}]", player.GetPlayerId(), player.GetCurrentBet(),
+                 player.GetMoney());
     break;
   }
   case common::Command::Raise:
     state_.lastRaiseTo = action.amount;
     auto hasEnoughMoney = player.SetCurrentBet(state_.lastRaiseTo);
-    ASSERT(hasEnoughMoney, "player is the one who raised, was checked in IsValidAction()");
+    ASSERT(hasEnoughMoney, std::format("player_id=[{}] money=[{}] raise_to=[{}]", player.GetPlayerId(), player.GetMoney(), state_.lastRaiseTo));
+    SPDLOG_DEBUG("player_action player_id=[{}] command=[raise] raise_to=[{}] money=[{}]", player.GetPlayerId(), state_.lastRaiseTo,
+                 player.GetMoney());
     break;
   }
   state_.prevActions.emplace_back(action);
@@ -337,28 +349,28 @@ std::expected<void, errors::AppError> PokerGame::ShowDown() {
 
     types::PlayerPtrContainer eligiblePlayers;
     common::TMoney tierPotAmount{0};
+    auto tierContribution = tier - prevTier;
 
     for (const auto &player : players_) {
 
       if (player->GetTotalPotContribution() < tier) {
         continue;
       }
-
-      auto tierContribution = tier - prevTier;
       tierPotAmount += tierContribution;
       if (!player->Folded()) {
         eligiblePlayers.emplace_back(player.get());
       }
     }
 
-    if (!eligiblePlayers.empty())
+    if (eligiblePlayers.empty())
       return std::unexpected(errors::AppError(errors::SimError::NoEligiblePlayersInShowdownTier,
                                               std::format("no eligible players in showdown tier. tier=[{}] tier pot=[{}]", tier, tierPotAmount)));
 
     if (eligiblePlayers.size() == 1) {
-      eligiblePlayers.at(0)->AddMoney(tierPotAmount);
+      eligiblePlayers.at(0)->AddRoundWinnings(tierPotAmount);
     } else {
-      auto evaluatedHands = eligiblePlayers | std::views::transform(EvaluatePlayerHand) | std::ranges::to<std::vector>();
+      auto evaluatedHands =
+          eligiblePlayers | std::views::transform([&](auto *player) { return EvaluatePlayerHand(player); }) | std::ranges::to<std::vector>();
       auto max = std::ranges::max(evaluatedHands);
       auto tierWinners = std::views::zip(evaluatedHands, eligiblePlayers) | std::views::filter([&](auto z) { return std::get<0>(z) == max; }) |
                          std::ranges::to<std::vector>();
@@ -388,6 +400,7 @@ std::expected<void, errors::AppError> PokerGame::ClearAndReset() {
   deck_.Reset();
 
   std::ignore = ForEachPlayer([&](PlayerBase &player) {
+    player.AddMoney(player.GetRoundWinnings());
     player.ResetRoundState();
     return std::expected<void, errors::AppError>();
   });
@@ -425,6 +438,13 @@ std::unique_ptr<PlayerBase> PokerGame::CreatePlayer(const GameConfig &gameConfig
           [&gameConfig](StubPlayerConfig &&c) -> std::unique_ptr<PlayerBase> { return std::make_unique<PlayerStub>(gameConfig, std::move(c)); },
       },
       std::move(config));
+}
+
+std::int32_t PokerGame::EvaluatePlayerHand(const PlayerBase *player)
+{
+  PRECOND(player->GetCard<0>().has_value(), "player must have cards for their hand to be evaluated");
+  PRECOND(player->GetCard<1>().has_value(), "player must have cards for their hand to be evaluated");
+  return evaluator::Evaluator::Evaluate7(std::make_pair(*player->GetCard<0>(), *player->GetCard<1>()), state_.communityCards);
 }
 
 } // namespace poker

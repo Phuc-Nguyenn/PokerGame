@@ -95,3 +95,28 @@ TEST(TestDeck, DrawingTwoCards26TimesLeavesEmptyDeck) {
   ASSERT_FALSE(result.has_value());
   ASSERT_EQ(result.error().code, poker::errors::SimError::NoCardsLeft);
 }
+
+TEST(TestDeck, AllCardsHaveValidSuitAndRankDistribution) {
+  poker::Deck deck;
+  std::array<int, 4> suitCounts{};
+  std::array<int, 13> rankCounts{};
+
+  for (int i = 0; i < poker::DECK_SIZE; ++i) {
+    auto result = deck.DrawRandomCard();
+    ASSERT_TRUE(result.has_value());
+    ASSERT_GE(result->suit, poker::Suit::Spades);
+    ASSERT_LE(result->suit, poker::Suit::Hearts);
+    ASSERT_GE(result->rank, poker::Rank::Ace);
+    ASSERT_LE(result->rank, poker::Rank::King);
+
+    suitCounts[static_cast<int>(result->suit) - 1]++;
+    rankCounts[static_cast<int>(result->rank) - 1]++;
+  }
+
+  for (int count : suitCounts) {
+    ASSERT_EQ(count, 13);
+  }
+  for (int count : rankCounts) {
+    ASSERT_EQ(count, 4);
+  }
+}

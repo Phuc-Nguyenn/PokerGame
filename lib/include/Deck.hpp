@@ -51,7 +51,7 @@ public:
   using DeckType = std::array<DeckCard, DECK_SIZE>;
   DeckType deck_{};
   static constexpr Card CardAtIdx(Deck::IthCard ith) {
-    return Card{static_cast<Suit>((ith / 4) + 1), static_cast<Rank>((ith % 13) + 1)};
+    return Card{static_cast<Suit>((ith / 13) + 1), static_cast<Rank>((ith % 13) + 1)};
   };
 
   static constexpr DeckType::iterator GetNthCardInDeck(DeckType &deck, IthCard card) {

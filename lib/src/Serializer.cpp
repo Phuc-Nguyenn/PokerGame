@@ -75,7 +75,7 @@ std::optional<std::string> Serialize(Card c) {
   if (!rank || !suit) {
     std::ostringstream oss;
     oss << c;
-    SPDLOG_CRITICAL("Failed to serialize card=", oss.view());
+    SPDLOG_CRITICAL("Failed to serialize card=[{}]", oss.view());
     return std::nullopt;
   }
   return std::string{*rank} + std::string{*suit};
@@ -135,7 +135,7 @@ std::optional<poker::common::Action> JsonSerializer::Deserialize(std::span<std::
     }
     }
   } catch (const std::exception &e) {
-    SPDLOG_CRITICAL("unhandled exception occured when deserializing: {}", e.what());
+    SPDLOG_CRITICAL("unhandled exception occured when deserializing: [{}]", e.what());
     return std::nullopt;
   }
   return std::nullopt;

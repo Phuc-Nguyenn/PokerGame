@@ -5,7 +5,6 @@
 #include <cstdint>
 #include <expected>
 #include <functional>
-#include <system_error>
 #include <vector>
 
 #include "Common.hpp"
@@ -80,7 +79,7 @@ private:
 
   std::expected<config::AppConfig, errors::AppError> ReadConfig(const boost::filesystem::path &file);
 
-  static std::int32_t EvaluatePlayerHand(const PlayerBase *player) { return 0; }
+  std::int32_t EvaluatePlayerHand(const PlayerBase *player);
 
   static std::unique_ptr<PlayerBase> CreatePlayer(const config::GameConfig &gameConfig, config::PlayerConfig config);
 
