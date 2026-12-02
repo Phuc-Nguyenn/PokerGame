@@ -3,6 +3,7 @@
 #include "Error.hpp"
 #include <expected>
 #include <format>
+#include <tracy/Tracy.hpp>
 
 namespace poker {
 
@@ -17,11 +18,13 @@ void Deck::Reset() { ResetDeck(); }
 std::uint8_t Deck::GetNumCardsLeft() { return numCardsLeft_; }
 
 void Deck::ResetDeck() {
+  ZoneScoped;
   std::ranges::for_each(deck_, [](auto &inDeck) { inDeck = true; }, &DeckCard::inDeck);
   numCardsLeft_ = DECK_SIZE;
 }
 
 std::expected<std::pair<Card, Card>, errors::AppError> Deck::DealTwoCards() {
+  ZoneScoped;
   std::pair<Card, Card> cards;
   {
     auto result = DrawRandomCard();
@@ -39,6 +42,7 @@ std::expected<std::pair<Card, Card>, errors::AppError> Deck::DealTwoCards() {
 };
 
 std::expected<Card, errors::AppError> Deck::DrawRandomCard() {
+  ZoneScoped;
   PRECOND(numCardsLeft_ >= 0, numCardsLeft_);
   PRECOND(numCardsLeft_ <= 52, numCardsLeft_);
 

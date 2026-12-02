@@ -2,6 +2,7 @@
 #include <nlohmann/json.hpp>
 #include <spdlog/spdlog.h>
 #include <sstream>
+#include <tracy/Tracy.hpp>
 
 namespace poker::serializer::json {
 
@@ -82,6 +83,7 @@ std::optional<std::string> Serialize(Card c) {
 }
 
 std::vector<std::byte> JsonSerializer::Serialize(const poker::common::RoundState &state) {
+  ZoneScoped;
   SPDLOG_DEBUG("Serializing state");
   nlohmann::json json;
   json["board"] = {};
@@ -112,6 +114,7 @@ std::vector<std::byte> JsonSerializer::Serialize(const poker::common::RoundState
 }
 
 std::optional<poker::common::Action> JsonSerializer::Deserialize(std::span<std::byte> payload) {
+  ZoneScoped;
   SPDLOG_DEBUG("Deserializing payload");
   nlohmann::json json = nlohmann::json::parse(payload);
   SPDLOG_DEBUG("Json parsed payload into=[{}]", json.dump());

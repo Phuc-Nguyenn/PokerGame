@@ -3,7 +3,7 @@
 
 #include <algorithm>
 #include <bit>
-#include <format>
+#include <tracy/Tracy.hpp>
 
 namespace poker::evaluator {
 
@@ -42,6 +42,7 @@ void GenNoFlushTable(int pos, int left, std::array<std::uint8_t, N_rank_count> &
 }
 
 void BuildFlushTable(std::array<std::uint32_t, N_flush_table_size> &flushTable) {
+  ZoneScoped;
   for (std::uint32_t mask = 0; mask < N_flush_table_size; ++mask) {
     if (std::popcount(mask) < 5)
       continue;
@@ -79,6 +80,7 @@ void BuildFlushTable(std::array<std::uint32_t, N_flush_table_size> &flushTable) 
 } // namespace
 
 std::uint32_t Eval5NoFlush(std::span<const int, 5> r) {
+  ZoneScoped;
   std::array<int, N_rank_count> cnt{};
   for (int i = 0; i < 5; ++i) {
     PRECOND(r[i] >= 0 && r[i] < N_rank_count, r[i]);
@@ -86,14 +88,14 @@ std::uint32_t Eval5NoFlush(std::span<const int, 5> r) {
     PRECOND(cnt[r[i]] <= N_suit_count, cnt[r[i]]);
   }
 
-  std::array<int, 5> ord{};
+  std::array<int, 5> ord{}; // ordered ranks by how often they appear and then the rank, i.e. most meaningful/powerful rank first
   int n = 0; // distinct ranks, by (count desc, rank desc)
   for (int c = 4; c >= 1; --c)
     for (int rk = N_rank_count - 1; rk >= 0; --rk)
       if (cnt[rk] == c)
         ord[n++] = rk;
 
-  ASSERT(n >= 2 && n <= 5, n);
+  ASSERT(n >= 2 && n <= 5, "at least 2 distinct ranks when there are 5 cards");
 
   HandCategory cat{};
   if (cnt[ord[0]] == 4)
@@ -107,7 +109,7 @@ std::uint32_t Eval5NoFlush(std::span<const int, 5> r) {
   else if (cnt[ord[0]] == 2)
     cat = HandCategory::Pair;
   else {
-    const bool wheel = (n == 5 && ord[0] == 12 && ord[1] == 3);
+    const bool wheel = (n == 5 && ord[0] == 12 && ord[1] == 3); // A-2-3-4-5 case where idx(5) = 3 so we check 12-3-2-1-0
     if (n == 5 && (ord[0] - ord[4] == 4 || wheel)) {
       const std::uint32_t straightScore =
           (static_cast<std::uint32_t>(HandCategory::Straight) << 20) | ((wheel ? 3u : static_cast<std::uint32_t>(ord[0])) << 16);
@@ -126,6 +128,7 @@ std::uint32_t Eval5NoFlush(std::span<const int, 5> r) {
 }
 
 std::uint32_t BestOf7NoFlush(std::span<const int, N_hand_card_count> r) {
+  ZoneScoped;
   std::uint32_t best = 0;
   for (int a = 0; a < N_hand_card_count; ++a) {
     for (int b = a + 1; b < N_hand_card_count; ++b) {
@@ -144,19 +147,25 @@ std::uint32_t BestOf7NoFlush(std::span<const int, N_hand_card_count> r) {
 }
 
 Evaluator::Tables::Tables() {
+  ZoneScoped;
   std::array<std::uint8_t, N_rank_count> q{};
-  GenNoFlushTable(0, N_hand_card_count, q, noFlush);
+  {
+    ZoneScopedN("GenNoFlushTable");
+    GenNoFlushTable(0, N_hand_card_count, q, noFlush);
+  }
   BuildFlushTable(flush);
 }
 
 const Evaluator::Tables &Evaluator::GetTables() {
+  ZoneScoped;
   static const Tables tables;
   return tables;
 }
 
 Evaluator::Evaluator() { (void)GetTables(); }
 
-std::uint32_t Evaluator::Evaluate7(std::span<const Card> cards) {
+std::uint32_t Evaluator::Evaluate(std::span<const Card> cards) {
+  ZoneScoped;
   PRECOND(cards.size() == N_hand_card_count, std::format("cards_size=[{}] expected=[{}]", cards.size(), N_hand_card_count));
 
   const auto &tables = GetTables();
@@ -190,14 +199,15 @@ std::uint32_t Evaluator::Evaluate7(std::span<const Card> cards) {
   return score;
 }
 
-std::uint32_t Evaluator::Evaluate7(const std::pair<Card, Card> &holeCards, std::span<const Card> communityCards) {
+std::uint32_t Evaluator::Evaluate(const std::pair<Card, Card> &holeCards, std::span<const Card> communityCards) {
+  ZoneScoped;
   PRECOND(communityCards.size() == N_hand_card_count - 2,
           std::format("community_cards_size=[{}] expected=[{}]", communityCards.size(), N_hand_card_count - 2));
   const std::array<Card, N_hand_card_count> hand{
       holeCards.first,   holeCards.second,  communityCards[0], communityCards[1],
       communityCards[2], communityCards[3], communityCards[4],
   };
-  return Evaluate7(hand);
+  return Evaluate(hand);
 }
 
 } // namespace poker::evaluator

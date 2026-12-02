@@ -3,11 +3,13 @@
 
 #include <format>
 #include <nlohmann/json.hpp>
+#include <tracy/Tracy.hpp>
 
 Connection::Connection(boost::asio::any_io_executor executor, std::string host, std::uint16_t port)
     : executor_(executor), resolver_(executor), stream_(executor), host_(std::move(host)), port_(port) {}
 
 std::expected<std::vector<std::byte>, poker::errors::AppError> Connection::SendRecv(std::span<std::byte> payload, std::string_view path) {
+  ZoneScoped;
   using poker::errors::AppError;
   using poker::errors::ConnectionError;
 

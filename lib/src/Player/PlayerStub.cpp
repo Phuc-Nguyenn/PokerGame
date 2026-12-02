@@ -1,5 +1,6 @@
 #include "PlayerStub.hpp"
 #include "PlayerBase.hpp"
+#include <tracy/Tracy.hpp>
 
 namespace poker {
 
@@ -7,6 +8,7 @@ PlayerStub::PlayerStub(const config::GameConfig &gameConfig, config::StubPlayerC
     : PlayerBase(config.name, gameConfig), config_(std::move(config)) {}
 
 std::expected<common::Action, errors::AppError> PlayerStub::PromptNextAction(common::RoundState /*state*/) {
+  ZoneScoped;
   return common::Action{.command = common::Command::CheckCall, .amount = 0};
 }
 

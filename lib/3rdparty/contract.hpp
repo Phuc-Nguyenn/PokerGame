@@ -79,6 +79,7 @@ inline void assert_that(bool condition, const char *rule, const char *filename,
 
 #ifdef NDEBUG
 #define ASSURES(condition) (void)0;
+#define ASSERT(condition, reason) ((void)sizeof((condition) ? 1 : 0));
 #else
 #define ASSURES(condition)                                                     \
   contract::assures(condition, #condition, __FILE__, __LINE__);

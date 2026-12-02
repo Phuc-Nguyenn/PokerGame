@@ -3,7 +3,7 @@
 	"port": 12700,
 	"bb": 2,
 	"sb": 1,
-	"initial_money": 100,
+	"initial_money": 100000,
 	"players": [
 		{
 			"type": "stub",

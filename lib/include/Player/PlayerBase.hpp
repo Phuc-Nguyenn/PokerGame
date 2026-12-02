@@ -3,6 +3,7 @@
 #include <boost/asio/any_io_executor.hpp>
 #include <cstdint>
 #include <expected>
+#include <functional>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -12,6 +13,7 @@
 #include "Common.hpp"
 #include "Error.hpp"
 #include "Event.hpp"
+#include "Types.hpp"
 
 namespace poker {
 
@@ -85,5 +87,9 @@ private:
 
   static std::uint8_t playerCount_;
 };
+
+std::expected<void, errors::AppError> ForEachPlayer(types::PlayerContainer &players,
+                                                    std::function<std::expected<void, errors::AppError>(PlayerBase &)> function,
+                                                    const types::PlayerIdx startFrom = 0, const bool skipFolded = false);
 
 } // namespace poker

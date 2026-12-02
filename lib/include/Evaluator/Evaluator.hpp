@@ -6,8 +6,8 @@
 
 #include <array>
 #include <cstdint>
-#include <format>
 #include <span>
+#include <tracy/Tracy.hpp>
 #include <utility>
 
 namespace poker::evaluator {
@@ -75,6 +75,7 @@ constexpr inline dparray dp = InitDp();
 static_assert(dp[1][13][7] == N_no_flush_table_size);
 
 inline int HashNQuinaryK(const std::uint8_t q[], int N, int K) {
+  ZoneScoped;
   PRECOND(q != nullptr, "q=[nullptr]");
   PRECOND(N > 0 && N <= N_rank_count, std::format("n=[{}] max_n=[{}]", N, N_rank_count));
   PRECOND(K >= 0 && K <= N_hand_card_count, std::format("k=[{}] max_k=[{}]", K, N_hand_card_count));
@@ -121,8 +122,8 @@ class Evaluator {
 public:
   Evaluator();
 
-  static std::uint32_t Evaluate7(std::span<const Card> cards);
-  static std::uint32_t Evaluate7(const std::pair<Card, Card> &holeCards, std::span<const Card> communityCards);
+  static std::uint32_t Evaluate(std::span<const Card> cards);
+  static std::uint32_t Evaluate(const std::pair<Card, Card> &holeCards, std::span<const Card> communityCards);
 
 private:
   struct Tables {

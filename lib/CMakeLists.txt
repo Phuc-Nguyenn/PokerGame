@@ -4,6 +4,7 @@ find_package(Boost REQUIRED)
 find_package(fmt REQUIRED)
 find_package(spdlog REQUIRED)
 find_package(nlohmann_json 3.12.0 REQUIRED)
+find_package(Tracy REQUIRED)
 
 enable_testing()
 
@@ -37,6 +38,7 @@ Boost::system
 spdlog::spdlog
 fmt::fmt
 nlohmann_json::nlohmann_json
+Tracy::TracyClient
 )
 
 target_compile_definitions(PokerSimLib PRIVATE

@@ -1,10 +1,10 @@
 #include "PlayerBase.hpp"
-#include "Contract.hpp"
 #include "GameConfig.hpp"
 
 #include <algorithm>
 #include <format>
 #include <spdlog/spdlog.h>
+#include <tracy/Tracy.hpp>
 #include <variant>
 
 namespace poker {
@@ -16,6 +16,7 @@ PlayerBase::PlayerBase(std::string_view name, const config::GameConfig &gameConf
       player_id_(std::format("{}-{}", name.empty() ? "player" : name, playerCount_++)) {}
 
 std::expected<void, errors::AppError> PlayerBase::NotifyEvent(events::GameEvent event) {
+  ZoneScoped;
   if (const auto *showdown = std::get_if<events::ShowdownResult>(&event)) {
     const auto me = std::ranges::find_if(showdown->playersSnapshot, [this](std::string_view id) { return id == player_id_; }, &PlayerSnapshot::id);
     const common::TMoney winnings = (me != showdown->playersSnapshot.end()) ? me->moneyWon : 0;
@@ -61,6 +62,27 @@ PlayerSnapshot PlayerBase::GetSnapshot() const {
       .totalPotContribution_ = totalPotContribution_,
       .foldedRound = folded_round_,
   };
+}
+
+std::expected<void, errors::AppError> ForEachPlayer(
+    types::PlayerContainer& players, std::function<std::expected<void, errors::AppError>(PlayerBase &)> function, const types::PlayerIdx startFrom, const bool skipFolded) {
+  auto p = startFrom;
+  ASSERT(players.size() > 0, players.size());
+  do {
+    ASSERT(p >= 0, p);
+    ASSERT(p < players.size(), std::format("p=[{}], players.size=[{}]", p, players.size()));
+    ASSERT(players.at(p) != nullptr, std::format("player {} is null", p));
+    auto &player = players.at(p);
+
+    if (!skipFolded || !player->Folded()) {
+      const auto result = function(*player);
+      if (!result.has_value())
+        return std::unexpected(result.error());
+    }
+
+    p = (p + 1) % players.size();
+  } while (p != startFrom);
+  return {};
 }
 
 } // namespace poker

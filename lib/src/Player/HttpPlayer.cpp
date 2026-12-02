@@ -3,6 +3,7 @@
 #include "PlayerBase.hpp"
 #include "contract.hpp"
 #include <format>
+#include <tracy/Tracy.hpp>
 
 namespace poker {
 
@@ -10,6 +11,7 @@ HttpPlayer::HttpPlayer(const config::GameConfig &gameConfig, config::HttpPlayerC
     : PlayerBase(config.name, gameConfig), config_(std::move(config)) {}
 
 std::expected<common::Action, errors::AppError> HttpPlayer::PromptNextAction(common::RoundState state) {
+  ZoneScoped;
   PRECOND(connection_ != nullptr, std::format("connection={}", static_cast<const void *>(connection_.get())));
 
   auto bytes = serializer_.Serialize(state);

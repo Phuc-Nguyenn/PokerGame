@@ -1,5 +1,3 @@
-
-#include "Common.hpp"
 #include "PokerGame.hpp"
 
 #include <boost/filesystem.hpp>
