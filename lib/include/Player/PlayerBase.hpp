@@ -1,75 +1,74 @@
 #pragma once
 
-#include <boost/asio/any_io_executor.hpp>
-#include <cstdint>
-#include <expected>
-#include <functional>
-#include <optional>
-#include <string>
-#include <string_view>
-#include <utility>
-
 #include "Card.hpp"
 #include "Common.hpp"
 #include "Error.hpp"
 #include "Event.hpp"
 #include "Types.hpp"
+#include "contract.hpp"
+
+#include <boost/asio/any_io_executor.hpp>
+#include <cstdint>
+#include <expected>
+#include <optional>
+#include <ranges>
+#include <string>
+#include <string_view>
+#include <utility>
 
 namespace poker {
 
 namespace config {
 struct GameConfig;
-} // namespace config
+}
 
 class PlayerBase {
 public:
   PlayerBase(std::string_view name, const config::GameConfig &gameConfig);
   virtual ~PlayerBase() = default;
 
-  /**
-   * Prompts the player for the next action
-   */
-  virtual std::expected<common::Action, errors::AppError> PromptNextAction(common::RoundState state) = 0;
+  virtual std::expected<common::Action, errors::AppError> PromptNextAction(const common::RoundState &state) = 0;
 
   virtual std::expected<void, errors::AppError> Connect(boost::asio::any_io_executor executor) = 0;
 
-  virtual std::expected<void, errors::AppError> NotifyEvent(events::GameEvent event);
+  virtual std::expected<void, errors::AppError> NotifyEvent(const events::GameEvent &event);
 
-  template <int N> std::optional<Card> GetCard() const {
-    static_assert(N == 0 || N == 1, "Player has two cards.");
+  template <int CardIndex> std::optional<Card> GetCard() const {
+    static_assert(CardIndex == 0 || CardIndex == 1, "Player has two cards.");
 
     if (!holeCards_.has_value()) {
       return std::nullopt;
     }
 
-    if constexpr (N == 0)
+    if constexpr (CardIndex == 0) {
       return holeCards_->first;
-    else if constexpr (N == 1)
+    } else {
       return holeCards_->second;
+    }
   }
 
-  void dealCards(std::pair<Card, Card> cards);
+  void DealCards(std::pair<Card, Card> cards);
 
-  const std::string &GetPlayerId() const { return player_id_; }
-  void SetPlayerId(std::string_view player_id) { player_id_ = player_id; }
+  const std::string &GetPlayerId() const { return playerId_; }
+  void SetPlayerId(const std::string_view playerId) { playerId_ = playerId; }
 
   common::TMoney GetMoney() const { return money_; }
-  void SetMoney(common::TMoney money) { money_ = money; }
+  void SetMoney(const common::TMoney money) { money_ = money; }
   bool TakeMoney(common::TMoney amountToTake);
   void AddMoney(common::TMoney amountToAdd);
   bool HasMoney(common::TMoney amount) const;
   common::TMoney GetCurrentBet() const { return currentBet_; }
-  bool SetCurrentBet(common::TMoney currentBet);
+  bool SetCurrentBet(common::TMoney newCurrentBet);
   common::TMoney GetTotalPotContribution() const { return totalPotContribution_; }
-  void SetTotalPotContribution(common::TMoney amount) { totalPotContribution_ = amount; }
-  void AddToPotContribution(common::TMoney amountToAdd) { totalPotContribution_ += amountToAdd; }
+  void SetTotalPotContribution(const common::TMoney amount) { totalPotContribution_ = amount; }
+  void AddToPotContribution(const common::TMoney amountToAdd) { totalPotContribution_ += amountToAdd; }
   common::TMoney GetRoundWinnings() const { return roundWinnings_; }
-  void SetRoundWinnings(common::TMoney amount) { roundWinnings_ = amount; }
-  void AddRoundWinnings(common::TMoney amountToAdd) { roundWinnings_ += amountToAdd; }
+  void SetRoundWinnings(const common::TMoney amount) { roundWinnings_ = amount; }
+  void AddRoundWinnings(const common::TMoney amountToAdd) { roundWinnings_ += amountToAdd; }
 
-  bool Folded() const { return folded_round_; }
-  void SetFolded(bool folded) { folded_round_ = folded; }
-  void FoldRound() { folded_round_ = true; }
+  bool Folded() const { return foldedRound_; }
+  void SetFolded(const bool folded) { foldedRound_ = folded; }
+  void FoldRound() { foldedRound_ = true; }
 
   void ResetRoundState();
   PlayerSnapshot GetSnapshot() const;
@@ -79,17 +78,40 @@ private:
   common::TMoney money_{0};
   common::TMoney roundWinnings_{0};
 
-  std::string player_id_{"unset_name"};
+  std::string playerId_{"unset_name"};
   common::TMoney currentBet_{0};
   common::TMoney totalPotContribution_{0};
 
-  bool folded_round_{false};
+  bool foldedRound_{false};
 
   static std::uint8_t playerCount_;
 };
 
-std::expected<void, errors::AppError> ForEachPlayer(types::PlayerContainer &players,
-                                                    std::function<std::expected<void, errors::AppError>(PlayerBase &)> function,
-                                                    const types::PlayerIdx startFrom = 0, const bool skipFolded = false);
+template <typename Callback>
+  requires std::invocable<Callback &, PlayerBase &> &&
+           std::same_as<std::invoke_result_t<Callback &, PlayerBase &>, std::expected<void, errors::AppError>>
+std::expected<void, errors::AppError> ForEachPlayer(types::PlayerContainer &players, Callback &&callback,
+                                                    const types::PlayerIdx startFrom = 0, const bool skipFolded = false) {
+  constexpr auto shouldVisitPlayer = [](const bool shouldSkipFolded, const PlayerBase &player) {
+    return !shouldSkipFolded || !player.Folded();
+  };
 
-} // namespace poker
+  ASSERT(!players.empty(), players.size());
+  ASSERT(startFrom < players.size(), std::format("start_from=[{}] players_size=[{}]", startFrom, players.size()));
+
+  const types::PlayerIdx playerCount = players.size();
+  for (const types::PlayerIdx offset : std::views::iota(types::PlayerIdx{0}, playerCount)) {
+    const types::PlayerIdx playerIndex = (startFrom + offset) % playerCount;
+    const auto &player = players.at(playerIndex);
+    ASSERT(player != nullptr, std::format("player {} is null", playerIndex));
+
+    if (shouldVisitPlayer(skipFolded, *player)) {
+      if (const auto result = callback(*player); !result.has_value()) {
+        return std::unexpected(result.error());
+      }
+    }
+  }
+  return {};
+}
+
+}

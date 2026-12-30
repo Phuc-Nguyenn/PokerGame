@@ -2,9 +2,10 @@
 
 namespace poker::constants {
 
-constexpr int N_suit_count = 4;
-constexpr int N_rank_count = 13;
-constexpr int N_hand_card_count = 7;
-constexpr int N_deck_size = N_suit_count * N_rank_count;
+constexpr int suitCount = 4;
+constexpr int rankCount = 13;
+constexpr int handCardCount = 7;
+constexpr int communityCardCount = handCardCount - 2;
+constexpr int deckSize = suitCount * rankCount;
 
-} // namespace poker::constants
+}

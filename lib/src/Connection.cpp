@@ -1,77 +1,69 @@
-
 #include "Connection.hpp"
 
+#include <boost/beast/http/read.hpp>
+#include <boost/beast/http/write.hpp>
+#include <boost/beast/version.hpp>
+#include <chrono>
 #include <format>
-#include <nlohmann/json.hpp>
+#include <spdlog/spdlog.h>
 #include <tracy/Tracy.hpp>
+#include <utility>
 
-Connection::Connection(boost::asio::any_io_executor executor, std::string host, std::uint16_t port)
-    : executor_(executor), resolver_(executor), stream_(executor), host_(std::move(host)), port_(port) {}
+Connection::Connection(boost::asio::any_io_executor executor, std::string host, const std::uint16_t port)
+    : executor_(std::move(executor)), resolver_(executor_), stream_(executor_), host_(std::move(host)), port_(port) {}
 
-std::expected<std::vector<std::byte>, poker::errors::AppError> Connection::SendRecv(std::span<std::byte> payload, std::string_view path) {
+std::expected<std::vector<std::byte>, poker::errors::AppError> Connection::SendRecv(const std::span<const std::byte> payload,
+                                                                                    const std::string_view path) {
   ZoneScoped;
   using poker::errors::AppError;
   using poker::errors::ConnectionError;
 
-  /**
-   * connect to remote endpoint
-   */
-  SPDLOG_DEBUG("resolving_endpoints host=[{}] port=[{}]", host_, port_);
-  boost::system::error_code ec;
-  auto endpoints = resolver_.resolve(host_, std::to_string(port_), ec);
-  if (ec) {
+  SPDLOG_DEBUG("resolving_endpoints host={} port={}", host_, port_);
+  boost::system::error_code errorCode;
+  const auto endpoints = resolver_.resolve(host_, std::to_string(port_), errorCode);
+  if (errorCode) {
     return std::unexpected(AppError(ConnectionError::ResolveFailed,
-                                    std::format("failed to resolve endpoint. host=[{}] port=[{}] error=[{}]", host_, port_, ec.message()), true));
+                                    std::format("failed to resolve endpoint. host=[{}] port=[{}] error=[{}]", host_, port_, errorCode.message()),
+                                    true));
   }
 
-  SPDLOG_DEBUG("endpoints_resolved host=[{}] port=[{}]", endpoints->host_name(), endpoints->service_name());
+  SPDLOG_DEBUG("endpoints_resolved host={} port={}", endpoints->host_name(), endpoints->service_name());
   stream_.expires_after(std::chrono::seconds(1));
 
-  stream_.connect(endpoints, ec);
-  if (ec) {
+  stream_.connect(endpoints, errorCode);
+  if (errorCode) {
     return std::unexpected(AppError(ConnectionError::ConnectFailed,
-                                    std::format("failed to connect to endpoint. host=[{}] port=[{}] error=[{}]", host_, port_, ec.message()), true));
+                                    std::format("failed to connect to endpoint. host=[{}] port=[{}] error=[{}]", host_, port_, errorCode.message()),
+                                    true));
   }
 
-  SPDLOG_INFO("connection_established host=[{}] port=[{}]", host_, port_);
+  SPDLOG_DEBUG("connection_established host={} port={}", host_, port_);
 
-  /**
-   * create http request
-   */
-  SPDLOG_DEBUG("creating_http_request host=[{}] port=[{}] path=[{}]", host_, port_, path);
-  boost::beast::http::request<boost::beast::http::buffer_body> req{boost::beast::http::verb::post, path, 11};
+  SPDLOG_DEBUG("creating_http_request host={} port={} path={}", host_, port_, path);
+  boost::beast::http::request<boost::beast::http::span_body<const std::byte>> request{boost::beast::http::verb::post, path, 11};
+  request.set(boost::beast::http::field::host, host_);
+  request.set(boost::beast::http::field::user_agent, BOOST_BEAST_VERSION_STRING);
+  request.set(boost::beast::http::field::content_type, "application/json");
+  request.body() = boost::beast::span<const std::byte>{payload.data(), payload.size()};
+  request.prepare_payload();
 
-  req.set(boost::beast::http::field::host, host_);
-  req.set(boost::beast::http::field::user_agent, BOOST_BEAST_VERSION_STRING);
-  req.set(boost::beast::http::field::content_type, "application/json");
-
-  req.body().data = payload.data();
-  req.body().size = payload.size();
-  req.content_length(payload.size());
-
-  /**
-   * send payload
-   */
-  SPDLOG_DEBUG("writing_http_request host=[{}] port=[{}] path=[{}]", host_, port_, path);
-  boost::beast::http::write(stream_, req, ec);
-  if (ec) {
-    return std::unexpected(
-        AppError(ConnectionError::WriteFailed,
-                 std::format("failed to write http request. host=[{}] port=[{}] path=[{}] error=[{}]", host_, port_, path, ec.message()), true));
+  SPDLOG_DEBUG("writing_http_request host={} port={} path={}", host_, port_, path);
+  boost::beast::http::write(stream_, request, errorCode);
+  if (errorCode) {
+    return std::unexpected(AppError(
+        ConnectionError::WriteFailed,
+        std::format("failed to write http request. host=[{}] port=[{}] path=[{}] error=[{}]", host_, port_, path, errorCode.message()), true));
   }
 
-  /**
-   * retrieve response
-   */
   boost::beast::flat_buffer buffer;
-  boost::beast::http::response<boost::beast::http::vector_body<std::byte>> res;
-  SPDLOG_DEBUG("reading_http_response host=[{}] port=[{}] path=[{}]", host_, port_, path);
-  boost::beast::http::read(stream_, buffer, res, ec);
-  if (ec) {
-    return std::unexpected(
-        AppError(ConnectionError::ReadFailed,
-                 std::format("failed to read http response. host=[{}] port=[{}] path=[{}] error=[{}]", host_, port_, path, ec.message()), true));
+  boost::beast::http::response<boost::beast::http::vector_body<std::byte>> response;
+  SPDLOG_DEBUG("reading_http_response host={} port={} path={}", host_, port_, path);
+  boost::beast::http::read(stream_, buffer, response, errorCode);
+  if (errorCode) {
+    return std::unexpected(AppError(
+        ConnectionError::ReadFailed,
+        std::format("failed to read http response. host=[{}] port=[{}] path=[{}] error=[{}]", host_, port_, path, errorCode.message()), true));
   }
 
-  return res.body();
+  return response.body();
 }

@@ -1,9 +1,12 @@
 #pragma once
 
+#include <cstdint>
 #include <format>
 #include <source_location>
 #include <string>
 #include <system_error>
+#include <type_traits>
+#include <utility>
 
 namespace poker {
 namespace errors {
@@ -12,28 +15,27 @@ struct AppError {
   std::error_code code;
   std::string context;
   std::source_location location;
-  bool is_retryable{false};
+  bool isRetryable{false};
 
   template <typename AppErrorEnum>
     requires std::is_error_code_enum_v<AppErrorEnum>
-  explicit AppError(AppErrorEnum code, std::string context, bool is_retryable = false,
-                    std::source_location location = std::source_location::current())
-      : code(code), context(std::move(context)), location(location), is_retryable(is_retryable) {}
+  explicit AppError(const AppErrorEnum errorCode, std::string context, const bool isRetryable = false,
+                    const std::source_location location = std::source_location::current())
+      : code(errorCode), context(std::move(context)), location(location), isRetryable(isRetryable) {}
 
-  explicit AppError(std::error_code code, std::string context, bool is_retryable = false,
-                    std::source_location location = std::source_location::current())
-      : code(code), context(std::move(context)), location(location), is_retryable(is_retryable) {}
+  explicit AppError(const std::error_code errorCode, std::string context, const bool isRetryable = false,
+                    const std::source_location location = std::source_location::current())
+      : code(errorCode), context(std::move(context)), location(location), isRetryable(isRetryable) {}
 
   std::string what() const {
-    const auto &loc = location;
-    return std::format("Error=[{}] Context=[{}] Function=[{}] Location=[{}:{}]", code.message(),
-                       context, loc.function_name(), loc.file_name(), loc.line());
+    return std::format("Error=[{}] Context=[{}] Function=[{}] Location=[{}:{}]", code.message(), context,
+                       location.function_name(), location.file_name(), location.line());
   }
 
-  bool IsRetryable() const { return is_retryable; }
+  bool IsRetryable() const { return isRetryable; }
 };
 
-enum class ConfigError {
+enum class ConfigError : std::uint8_t {
   NoError = 0,
   FileOpenFailed,
   InvalidConfig,
@@ -44,7 +46,7 @@ enum class ConfigError {
   InvalidFieldValue,
 };
 
-enum class ConnectionError {
+enum class ConnectionError : std::uint8_t {
   NoError = 0,
   ResolveFailed,
   ConnectFailed,
@@ -53,7 +55,7 @@ enum class ConnectionError {
   AlreadyConnected,
 };
 
-enum class ClientError {
+enum class ClientError : std::uint8_t {
   NoError = 0,
   BadRequest,
   InvalidAction,
@@ -62,32 +64,33 @@ enum class ClientError {
   NotEnoughMoney,
 };
 
-enum class SimError {
+enum class SimError : std::uint8_t {
   NoError = 0,
   NoAction,
   StateNotHandled,
   NoCardsLeft,
   NoEligiblePlayersInShowdownTier,
+  SerializationFailed,
 };
 
 struct SimErrorCategory : std::error_category {
   const char *name() const noexcept override { return "Simulator Error"; }
-  std::string message(int ev) const override;
+  std::string message(int errorValue) const override;
 };
 
 struct ClientErrorCategory : std::error_category {
   const char *name() const noexcept override { return "Client Error"; }
-  std::string message(int ev) const override;
+  std::string message(int errorValue) const override;
 };
 
 struct ConfigErrorCategory : std::error_category {
   const char *name() const noexcept override { return "Configuration Error"; }
-  std::string message(int ev) const override;
+  std::string message(int errorValue) const override;
 };
 
 struct ConnectionErrorCategory : std::error_category {
   const char *name() const noexcept override { return "Connection Error"; }
-  std::string message(int ev) const override;
+  std::string message(int errorValue) const override;
 };
 
 const std::error_category &GetSimErrorCategory();
@@ -95,13 +98,13 @@ const std::error_category &GetClientErrorCategory();
 const std::error_category &GetConfigErrorCategory();
 const std::error_category &GetConnectionErrorCategory();
 
-std::error_code make_error_code(poker::errors::SimError e);
-std::error_code make_error_code(poker::errors::ClientError e);
-std::error_code make_error_code(poker::errors::ConfigError e);
-std::error_code make_error_code(poker::errors::ConnectionError e);
+std::error_code make_error_code(SimError error);
+std::error_code make_error_code(ClientError error);
+std::error_code make_error_code(ConfigError error);
+std::error_code make_error_code(ConnectionError error);
 
-} // namespace errors
-} // namespace poker
+}
+}
 
 template <> struct std::is_error_code_enum<poker::errors::SimError> : true_type {};
 

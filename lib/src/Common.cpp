@@ -5,74 +5,82 @@
 
 namespace poker::common {
 
-std::ostream &operator<<(std::ostream &o, Command c) {
-  switch (c) {
+std::ostream &operator<<(std::ostream &output, const Command command) {
+  switch (command) {
   case Command::Fold:
-    o << "Fold";
+    output << "Fold";
     break;
   case Command::CheckCall:
-    o << "Check/Call";
+    output << "Check/Call";
     break;
   case Command::Raise:
-    o << "Raise";
+    output << "Raise";
     break;
   default:
-    o << "Unknown Command";
+    output << "Unknown Command";
+    break;
   }
-  return o;
+  return output;
 }
 
-std::ostream &operator<<(std::ostream &o, Action a) {
-  o << a.command;
-  if (a.command == Command::Raise)
-    o << a.amount;
-  return o;
+std::ostream &operator<<(std::ostream &output, const Action action) {
+  output << action.command;
+  if (action.command == Command::Raise) {
+    output << action.amount;
+  }
+  return output;
 }
 
-std::ostream &operator<<(std::ostream &o, Stage s) {
-  switch (s) {
+std::ostream &operator<<(std::ostream &output, const Stage stage) {
+  switch (stage) {
   case Stage::Init:
-    o << "Init";
+    output << "Init";
     break;
   case Stage::PreDeal:
-    o << "PreDeal";
+    output << "PreDeal";
     break;
   case Stage::PreFlop:
-    o << "PreFlop";
+    output << "PreFlop";
     break;
   case Stage::Flop:
-    o << "Flop";
+    output << "Flop";
     break;
   case Stage::Turn:
-    o << "Turn";
+    output << "Turn";
     break;
   case Stage::River:
-    o << "River";
+    output << "River";
     break;
   case Stage::ShowDown:
-    o << "ShowDown";
+    output << "ShowDown";
     break;
   case Stage::StopPlay:
-    o << "StopPlay";
+    output << "StopPlay";
     break;
   case Stage::NumberOfStages:
     break;
   }
-  return o;
+  return output;
+}
+
+void RoundState::AddCommunityCard(const Card card) {
+  PRECOND(communityCardCount < constants::communityCardCount,
+          std::format("community_card_count={} max={}", communityCardCount, constants::communityCardCount));
+  communityCards[communityCardCount++] = card;
 }
 
 void RoundState::AdvanceStage() {
   PRECOND(static_cast<int>(stage) < static_cast<int>(Stage::NumberOfStages), std::format("stage={}", static_cast<int>(stage)));
-  stage = static_cast<common::Stage>(static_cast<int>(stage) + 1);
+  stage = static_cast<Stage>(static_cast<int>(stage) + 1);
   lastRaiseTo = 0;
 }
 
 void RoundState::Reset() {
-  stage = common::Stage::PreDeal;
+  stage = Stage::PreDeal;
   pot = 0;
-  communityCards.clear();
+  communityCardCount = 0;
   prevActions.clear();
   lastRaiseTo = 0;
 }
 
-} // namespace poker::common
+}

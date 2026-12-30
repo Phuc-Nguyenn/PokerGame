@@ -1,24 +1,21 @@
 #pragma once
 
-#include <cstddef>
 #include <array>
+#include <cstddef>
 
 namespace poker::types {
 
-template <typename T, std::size_t... D>
-struct NDArrayImpl;
+template <typename ElementType, std::size_t... Dimensions> struct NDArrayImpl;
 
-// recursion case, peel off first dimension D0
-template<typename T, std::size_t D0, std::size_t... D>
-struct NDArrayImpl<T, D0, D...> {
-	using type = std::array<typename NDArrayImpl<T, D...>::type, D0>;
+template <typename ElementType, std::size_t FirstDimension, std::size_t... Dimensions>
+struct NDArrayImpl<ElementType, FirstDimension, Dimensions...> {
+  using type = std::array<typename NDArrayImpl<ElementType, Dimensions...>::type, FirstDimension>;
 };
 
-// base case
-template <typename T, std::size_t D> struct NDArrayImpl<T, D> {
-  using type = std::array<T, D>;
+template <typename ElementType, std::size_t Dimension> struct NDArrayImpl<ElementType, Dimension> {
+  using type = std::array<ElementType, Dimension>;
 };
 
-template <typename T, std::size_t... D> using NDArray = NDArrayImpl<T, D...>::type;
+template <typename ElementType, std::size_t... Dimensions> using NDArray = NDArrayImpl<ElementType, Dimensions...>::type;
 
-} // namespace poker::types
+}

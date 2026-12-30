@@ -5,46 +5,59 @@
 #include <array>
 #include <bit>
 #include <cstdint>
+#include <expected>
 #include <format>
 #include <fstream>
 #include <iostream>
+#include <numeric>
+#include <ranges>
+#include <span>
+#include <string>
 #include <vector>
 
 namespace {
 
-constexpr int N_no_flush_multiset_count = 49205;
-constexpr int N_row_shift = 12;
-constexpr std::uint32_t N_row_mask = (1u << N_row_shift) - 1u;
-constexpr int N_offset_table_size = 8177;
-constexpr int N_max_lut_capacity = 65536;
-constexpr int N_flush_table_size = 1 << poker::constants::N_rank_count;
-constexpr int N_max_row_entries = 25;
-constexpr int N_occupied_word_count = (N_max_lut_capacity + 63) / 64;
+constexpr int noFlushMultisetCount = 49205;
+constexpr int rowShift = 12;
+constexpr std::uint32_t rowMask = (1u << rowShift) - 1u;
+constexpr int offsetTableSize = 8177;
+constexpr int maxLutCapacity = 65536;
+constexpr int flushTableSize = 1 << poker::constants::rankCount;
+constexpr int maxRowEntries = 25;
+constexpr int occupiedWordCount = (maxLutCapacity + 63) / 64;
 
-constexpr std::array<std::uint32_t, poker::constants::N_rank_count> kRankWeights{
+constexpr std::array<std::uint32_t, poker::constants::rankCount> rankWeights{
     0x000000u, 0x006001u, 0x00F000u, 0x038000u, 0x08F000u, 0x174005u, 0x364000u,
     0x418013u, 0x47602Eu, 0x477068u, 0x48A0E4u, 0x48D211u, 0x492493u,
 };
 
-consteval std::array<std::array<int, 6>, poker::constants::N_rank_count> MakeChooseTable() {
-  std::array<std::array<int, 6>, poker::constants::N_rank_count> table{};
-  for (int total = 0; total < poker::constants::N_rank_count; ++total) {
-    table[total][0] = 1;
-    for (int pick = 1; pick <= 5; ++pick) {
-      table[total][pick] = total < pick ? 0 : (table[total - 1][pick - 1] + table[total - 1][pick]);
+struct RowEntry {
+  std::uint16_t column{};
+  std::uint16_t score{};
+};
+
+consteval std::array<std::array<std::uint16_t, 6>, poker::constants::rankCount> MakeChooseTable() {
+  std::array<std::array<std::uint16_t, 6>, poker::constants::rankCount> table{};
+  for (const int total : std::views::iota(0, poker::constants::rankCount)) {
+    const auto totalIndex = static_cast<std::size_t>(total);
+    table[totalIndex][0] = 1;
+    for (const int pick : std::views::iota(1, 6)) {
+      const auto pickIndex = static_cast<std::size_t>(pick);
+      table[totalIndex][pickIndex] =
+          total < pick ? std::uint16_t{0} : static_cast<std::uint16_t>(table[totalIndex - 1][pickIndex - 1] + table[totalIndex - 1][pickIndex]);
     }
   }
   return table;
 }
 
-constexpr std::array<std::array<int, 6>, poker::constants::N_rank_count> kChoose = MakeChooseTable();
+constexpr std::array<std::array<std::uint16_t, 6>, poker::constants::rankCount> chooseTable = MakeChooseTable();
 
 std::uint16_t PackScore(const poker::evaluator::common::HandCategory category, const int subrank) {
-  // Shift category by +1 so all valid scores are >= 4096 and 0 unambiguously marks unused LUT slots.
+  // Shift category by +1 so valid scores are >= 4096 and 0 marks unused LUT slots.
   return static_cast<std::uint16_t>(((static_cast<std::uint32_t>(category) + 1u) << 12) | static_cast<std::uint32_t>(subrank));
 }
 
-std::uint16_t EvalSevenNoFlushCompact(const std::array<std::uint8_t, poker::constants::N_rank_count> &rankCounts) {
+std::uint16_t EvalSevenNoFlushCompact(const std::array<std::uint8_t, poker::constants::rankCount> &rankCounts) {
   constexpr auto isFullHouse = [](const int tripsCount, const int pairCount) {
     return tripsCount >= 1 && (tripsCount >= 2 || pairCount >= 1);
   };
@@ -61,17 +74,17 @@ std::uint16_t EvalSevenNoFlushCompact(const std::array<std::uint8_t, poker::cons
   int highPair = -1;
   int lowPair = -1;
   int pairCount = 0;
-  std::array<int, poker::constants::N_hand_card_count> singleRanks{};
+  std::array<std::uint8_t, poker::constants::handCardCount> singleRanks{};
   int singleCount = 0;
 
-  for (int rankIndex = poker::constants::N_rank_count - 1; rankIndex >= 0; --rankIndex) {
-    const std::uint8_t count = rankCounts[rankIndex];
+  for (const int rankIndex : std::views::iota(0, poker::constants::rankCount) | std::views::reverse) {
+    const std::uint8_t count = rankCounts[static_cast<std::size_t>(rankIndex)];
     if (count == 0) {
       continue;
     }
     rankMask |= (1u << rankIndex);
     if (count == 1) {
-      singleRanks[singleCount++] = rankIndex;
+      singleRanks[static_cast<std::size_t>(singleCount++)] = static_cast<std::uint8_t>(rankIndex);
     } else if (count == 2) {
       if (pairCount == 0) {
         highPair = rankIndex;
@@ -91,55 +104,60 @@ std::uint16_t EvalSevenNoFlushCompact(const std::array<std::uint8_t, poker::cons
     }
   }
 
+  const auto descendingRanks = std::views::iota(0, poker::constants::rankCount) | std::views::reverse;
+
   if (quadsRank >= 0) {
-    for (int rankIndex = poker::constants::N_rank_count - 1; rankIndex >= 0; --rankIndex) {
-      const bool isHighestKicker = rankCounts[rankIndex] > 0 && rankIndex != quadsRank;
-      if (isHighestKicker) {
-        return PackScore(poker::evaluator::common::HandCategory::Quads, (quadsRank * poker::constants::N_rank_count) + rankIndex);
-      }
+    const auto isHighestKicker = [&rankCounts, quadsRank](const int rankIndex) {
+      return rankCounts[static_cast<std::size_t>(rankIndex)] > 0 && rankIndex != quadsRank;
+    };
+    const auto kickerIterator = std::ranges::find_if(descendingRanks, isHighestKicker);
+    if (kickerIterator != descendingRanks.end()) {
+      return PackScore(poker::evaluator::common::HandCategory::Quads, (quadsRank * poker::constants::rankCount) + *kickerIterator);
     }
   }
 
   if (isFullHouse(tripsCount, pairCount)) {
     const int bestPairRank = std::max(lowTrips, highPair);
-    return PackScore(poker::evaluator::common::HandCategory::FullHouse, (highTrips * poker::constants::N_rank_count) + bestPairRank);
+    return PackScore(poker::evaluator::common::HandCategory::FullHouse, (highTrips * poker::constants::rankCount) + bestPairRank);
   }
 
-  for (int topRank = poker::constants::N_rank_count - 1; topRank >= 4; --topRank) {
-    if (hasStraightEndingAt(rankMask, topRank)) {
-      return PackScore(poker::evaluator::common::HandCategory::Straight, topRank);
-    }
+  const auto straightCandidates = std::views::iota(4, poker::constants::rankCount) | std::views::reverse;
+  const auto straightIterator =
+      std::ranges::find_if(straightCandidates, [rankMask, hasStraightEndingAt](const int topRank) { return hasStraightEndingAt(rankMask, topRank); });
+  if (straightIterator != straightCandidates.end()) {
+    return PackScore(poker::evaluator::common::HandCategory::Straight, *straightIterator);
   }
   if (hasWheelStraight(rankMask)) {
     return PackScore(poker::evaluator::common::HandCategory::Straight, 3);
   }
 
   if (tripsCount > 0) {
-    const int combinatorialOffset = kChoose[singleRanks[0]][2] + singleRanks[1];
+    const int combinatorialOffset = chooseTable[singleRanks[0]][2] + singleRanks[1];
     return PackScore(poker::evaluator::common::HandCategory::Trips, (highTrips * 78) + combinatorialOffset);
   }
 
   if (pairCount >= 2) {
-    for (int rankIndex = poker::constants::N_rank_count - 1; rankIndex >= 0; --rankIndex) {
-      const bool isValidKicker = rankCounts[rankIndex] > 0 && rankIndex != highPair && rankIndex != lowPair;
-      if (isValidKicker) {
-        const int pairRankIndex = kChoose[highPair][2] + lowPair;
-        return PackScore(poker::evaluator::common::HandCategory::TwoPair, (pairRankIndex * poker::constants::N_rank_count) + rankIndex);
-      }
+    const auto isValidKicker = [&rankCounts, highPair, lowPair](const int rankIndex) {
+      return rankCounts[static_cast<std::size_t>(rankIndex)] > 0 && rankIndex != highPair && rankIndex != lowPair;
+    };
+    const auto kickerIterator = std::ranges::find_if(descendingRanks, isValidKicker);
+    if (kickerIterator != descendingRanks.end()) {
+      const int pairRankIndex = chooseTable[static_cast<std::size_t>(highPair)][2] + lowPair;
+      return PackScore(poker::evaluator::common::HandCategory::TwoPair, (pairRankIndex * poker::constants::rankCount) + *kickerIterator);
     }
   }
 
   if (pairCount == 1) {
-    const int kickerIndex = kChoose[singleRanks[0]][3] + kChoose[singleRanks[1]][2] + singleRanks[2];
+    const int kickerIndex = chooseTable[singleRanks[0]][3] + chooseTable[singleRanks[1]][2] + singleRanks[2];
     return PackScore(poker::evaluator::common::HandCategory::Pair, (highPair * 286) + kickerIndex);
   }
 
-  const int highCardIndex =
-      kChoose[singleRanks[0]][5] + kChoose[singleRanks[1]][4] + kChoose[singleRanks[2]][3] + kChoose[singleRanks[3]][2] + singleRanks[4];
+  const int highCardIndex = chooseTable[singleRanks[0]][5] + chooseTable[singleRanks[1]][4] + chooseTable[singleRanks[2]][3] +
+                            chooseTable[singleRanks[3]][2] + singleRanks[4];
   return PackScore(poker::evaluator::common::HandCategory::HighCard, highCardIndex);
 }
 
-std::array<std::uint16_t, N_flush_table_size> BuildFlushTable() {
+std::array<std::uint16_t, flushTableSize> BuildFlushTable() {
   constexpr auto hasLessThanFiveCards = [](const std::uint32_t mask) { return std::popcount(mask) < 5; };
   constexpr auto hasStraightEndingAt = [](const std::uint32_t mask, const int topRank) {
     return ((mask >> (topRank - 4)) & 31u) == 31u;
@@ -147,19 +165,16 @@ std::array<std::uint16_t, N_flush_table_size> BuildFlushTable() {
   constexpr auto hasWheelStraight = [](const std::uint32_t mask) { return (mask & 0x100Fu) == 0x100Fu; };
   constexpr auto hasRankBit = [](const std::uint32_t mask, const int rankIndex) { return (mask & (1u << rankIndex)) != 0u; };
 
-  std::array<std::uint16_t, N_flush_table_size> flushTable{};
-  for (std::uint32_t mask = 0; mask < N_flush_table_size; ++mask) {
+  std::array<std::uint16_t, flushTableSize> flushTable{};
+  for (const std::uint32_t mask : std::views::iota(0u, static_cast<std::uint32_t>(flushTableSize))) {
     if (hasLessThanFiveCards(mask)) {
       continue;
     }
 
-    int straightFlushTop = -1;
-    for (int topRank = poker::constants::N_rank_count - 1; topRank >= 4; --topRank) {
-      if (hasStraightEndingAt(mask, topRank)) {
-        straightFlushTop = topRank;
-        break;
-      }
-    }
+    const auto straightCandidates = std::views::iota(4, poker::constants::rankCount) | std::views::reverse;
+    const auto straightIterator =
+        std::ranges::find_if(straightCandidates, [mask, hasStraightEndingAt](const int topRank) { return hasStraightEndingAt(mask, topRank); });
+    int straightFlushTop = straightIterator != straightCandidates.end() ? *straightIterator : -1;
     if (straightFlushTop < 0 && hasWheelStraight(mask)) {
       straightFlushTop = 3;
     }
@@ -169,176 +184,137 @@ std::array<std::uint16_t, N_flush_table_size> BuildFlushTable() {
       continue;
     }
 
-    std::array<int, 5> topFiveRanks{};
+    std::array<std::uint8_t, 5> topFiveRanks{};
     int takenCount = 0;
-    for (int rankIndex = poker::constants::N_rank_count - 1; rankIndex >= 0 && takenCount < 5; --rankIndex) {
-      if (hasRankBit(mask, rankIndex)) {
-        topFiveRanks[takenCount++] = rankIndex;
-      }
+    const auto descendingRanks = std::views::iota(0, poker::constants::rankCount) | std::views::reverse;
+    const auto isPresentRank = [mask, hasRankBit](const int rankIndex) { return hasRankBit(mask, rankIndex); };
+    for (const int rankIndex : descendingRanks | std::views::filter(isPresentRank) | std::views::take(5)) {
+      topFiveRanks[static_cast<std::size_t>(takenCount++)] = static_cast<std::uint8_t>(rankIndex);
     }
-    const int flushSubrank = kChoose[topFiveRanks[0]][5] + kChoose[topFiveRanks[1]][4] + kChoose[topFiveRanks[2]][3] +
-                             kChoose[topFiveRanks[3]][2] + topFiveRanks[4];
+    const int flushSubrank = chooseTable[topFiveRanks[0]][5] + chooseTable[topFiveRanks[1]][4] + chooseTable[topFiveRanks[2]][3] +
+                             chooseTable[topFiveRanks[3]][2] + topFiveRanks[4];
     flushTable[mask] = PackScore(poker::evaluator::common::HandCategory::Flush, flushSubrank);
   }
   return flushTable;
 }
 
-void EnumerateRankMultisets(const int rankPosition, const int cardsLeft, const std::uint32_t currentKey,
-                            std::array<std::uint8_t, poker::constants::N_rank_count> &rankCounts,
-                            std::vector<std::uint32_t> &handKeys, std::vector<std::uint16_t> &handScores,
-                            std::array<std::uint16_t, N_offset_table_size> &rowCounts) {
-  if (cardsLeft == 0) {
-    handKeys.push_back(currentKey);
-    handScores.push_back(EvalSevenNoFlushCompact(rankCounts));
-    ++rowCounts[currentKey >> N_row_shift];
-    return;
-  }
-  if (rankPosition == poker::constants::N_rank_count) {
-    return;
-  }
+struct RankMultisetData {
+  std::vector<std::uint32_t> handKeys{};
+  std::vector<std::uint16_t> handScores{};
+  std::array<std::uint16_t, offsetTableSize> rowCounts{};
+};
 
-  const int remainingRanks = poker::constants::N_rank_count - 1 - rankPosition;
-  const int minCount = std::max(0, cardsLeft - (poker::constants::N_suit_count * remainingRanks));
-  const int maxCount = std::min(poker::constants::N_suit_count, cardsLeft);
-  const std::uint32_t rankWeight = kRankWeights[rankPosition];
-  for (int count = minCount; count <= maxCount; ++count) {
-    rankCounts[rankPosition] = static_cast<std::uint8_t>(count);
-    EnumerateRankMultisets(rankPosition + 1, cardsLeft - count, currentKey + (static_cast<std::uint32_t>(count) * rankWeight),
-                           rankCounts, handKeys, handScores, rowCounts);
-  }
-  rankCounts[rankPosition] = 0;
-}
+struct PackedNoFlushLut {
+  std::array<std::uint16_t, offsetTableSize> offsets{};
+  std::vector<std::uint16_t> noFlushLut{};
+  int maxOffset{};
+};
 
-template <typename ArrayType> void WriteFormattedArray(std::ofstream &output, const char *declaration, const ArrayType &values) {
-  output << declaration << "{\n";
-  for (std::size_t entryIndex = 0; entryIndex < values.size(); ++entryIndex) {
-    if ((entryIndex % 16u) == 0u) {
-      output << "    ";
+RankMultisetData EnumerateAllRankMultisets() {
+  RankMultisetData data{};
+  data.handKeys.reserve(noFlushMultisetCount);
+  data.handScores.reserve(noFlushMultisetCount);
+  std::array<std::uint8_t, poker::constants::rankCount> rankCounts{};
+
+  const auto enumerate = [&](this const auto &self, const int rankPosition, const int cardsLeft, const std::uint32_t currentKey) -> void {
+    if (cardsLeft == 0) {
+      data.handKeys.push_back(currentKey);
+      data.handScores.push_back(EvalSevenNoFlushCompact(rankCounts));
+      ++data.rowCounts[currentKey >> rowShift];
+      return;
     }
-    output << std::format("0x{:X}u", static_cast<std::uint32_t>(values[entryIndex]));
-    if (entryIndex + 1u < values.size()) {
-      output << ((entryIndex % 16u) == 15u ? ",\n" : ", ");
+    if (rankPosition == poker::constants::rankCount) {
+      return;
     }
-  }
-  output << "\n};\n\n";
-}
 
-} // namespace
-
-int main(int argc, char **argv) {
-  constexpr auto isInvalidFlushScore = [](const std::uint16_t score) {
-    const std::uint32_t shiftedCategory = static_cast<std::uint32_t>(score) >> 12;
-    return shiftedCategory != 6u && shiftedCategory != 9u;
+    const int remainingRanks = poker::constants::rankCount - 1 - rankPosition;
+    const int minCount = std::max(0, cardsLeft - (poker::constants::suitCount * remainingRanks));
+    const int maxCount = std::min(poker::constants::suitCount, cardsLeft);
+    const std::uint32_t rankWeight = rankWeights[static_cast<std::size_t>(rankPosition)];
+    for (const int count : std::views::iota(minCount, maxCount + 1)) {
+      rankCounts[static_cast<std::size_t>(rankPosition)] = static_cast<std::uint8_t>(count);
+      self(rankPosition + 1, cardsLeft - count, currentKey + (static_cast<std::uint32_t>(count) * rankWeight));
+    }
+    rankCounts[static_cast<std::size_t>(rankPosition)] = 0;
   };
-  constexpr auto hasFiveOrMoreCards = [](const std::uint32_t mask) { return std::popcount(mask) >= 5; };
 
-  if (argc != 2) {
-    std::cerr << "Usage: gen_evaluator_lut_hash_tables <output_header_path>\n";
-    return 1;
+  enumerate(0, poker::constants::handCardCount, 0u);
+  return data;
+}
+
+std::expected<PackedNoFlushLut, std::string> PackNoFlushLut(const RankMultisetData &multisets) {
+  std::array<std::uint16_t, offsetTableSize + 1> rowStarts{};
+  std::exclusive_scan(multisets.rowCounts.begin(), multisets.rowCounts.end(), rowStarts.begin(), std::uint16_t{0});
+  rowStarts[offsetTableSize] = static_cast<std::uint16_t>(rowStarts[offsetTableSize - 1] + multisets.rowCounts[offsetTableSize - 1]);
+
+  std::array<std::uint16_t, offsetTableSize> rowWriteOffsets{};
+  std::ranges::copy(std::span<const std::uint16_t>{rowStarts.data(), offsetTableSize}, rowWriteOffsets.begin());
+
+  std::vector<RowEntry> csrEntries(noFlushMultisetCount);
+  for (const auto [handIndex, handKey] : std::views::enumerate(multisets.handKeys)) {
+    const auto rowIndex = static_cast<std::size_t>(handKey >> rowShift);
+    const std::size_t writePos = rowWriteOffsets[rowIndex]++;
+    csrEntries[writePos] = RowEntry{
+        .column = static_cast<std::uint16_t>(handKey & rowMask),
+        .score = multisets.handScores[static_cast<std::size_t>(handIndex)],
+    };
   }
 
-  std::vector<std::uint32_t> handKeys;
-  std::vector<std::uint16_t> handScores;
-  handKeys.reserve(N_no_flush_multiset_count);
-  handScores.reserve(N_no_flush_multiset_count);
-  std::array<std::uint16_t, N_offset_table_size> rowCounts{};
-  std::array<std::uint8_t, poker::constants::N_rank_count> rankCounts{};
-
-  EnumerateRankMultisets(0, poker::constants::N_hand_card_count, 0u, rankCounts, handKeys, handScores, rowCounts);
-  if (handKeys.size() != N_no_flush_multiset_count) {
-    std::cerr << "Expected 49205 7-card rank multisets, got " << handKeys.size() << '\n';
-    return 1;
+  for (const std::size_t rowIndex : std::views::iota(std::size_t{0}, static_cast<std::size_t>(offsetTableSize))) {
+    const std::size_t rowBegin = rowStarts[rowIndex];
+    const std::size_t rowLength = rowStarts[rowIndex + 1] - rowBegin;
+    std::ranges::sort(std::span<RowEntry>{csrEntries.data() + rowBegin, rowLength}, {}, &RowEntry::column);
   }
 
-  std::array<int, N_offset_table_size + 1> rowStarts{};
-  for (int rowIndex = 0; rowIndex < N_offset_table_size; ++rowIndex) {
-    rowStarts[rowIndex + 1] = rowStarts[rowIndex] + rowCounts[rowIndex];
-  }
-
-  std::array<int, N_offset_table_size> rowWriteOffsets{};
-  for (int rowIndex = 0; rowIndex < N_offset_table_size; ++rowIndex) {
-    rowWriteOffsets[rowIndex] = rowStarts[rowIndex];
-  }
-
-  std::vector<std::uint16_t> csrColumns(N_no_flush_multiset_count);
-  std::vector<std::uint16_t> csrScores(N_no_flush_multiset_count);
-  for (int handIndex = 0; handIndex < N_no_flush_multiset_count; ++handIndex) {
-    const std::uint32_t handKey = handKeys[handIndex];
-    const int rowIndex = static_cast<int>(handKey >> N_row_shift);
-    const int writePos = rowWriteOffsets[rowIndex]++;
-    csrColumns[writePos] = static_cast<std::uint16_t>(handKey & N_row_mask);
-    csrScores[writePos] = handScores[handIndex];
-  }
-
-  for (int rowIndex = 0; rowIndex < N_offset_table_size; ++rowIndex) {
-    const int rowBegin = rowStarts[rowIndex];
-    const int rowEnd = rowStarts[rowIndex + 1];
-    for (int entryIndex = rowBegin + 1; entryIndex < rowEnd; ++entryIndex) {
-      const std::uint16_t keyColumn = csrColumns[entryIndex];
-      const std::uint16_t keyScore = csrScores[entryIndex];
-      int shiftIndex = entryIndex - 1;
-      while (shiftIndex >= rowBegin && csrColumns[shiftIndex] > keyColumn) {
-        csrColumns[shiftIndex + 1] = csrColumns[shiftIndex];
-        csrScores[shiftIndex + 1] = csrScores[shiftIndex];
-        --shiftIndex;
-      }
-      csrColumns[shiftIndex + 1] = keyColumn;
-      csrScores[shiftIndex + 1] = keyScore;
-    }
-  }
-
-  std::array<int, N_max_row_entries + 1> lengthBucketCounts{};
+  std::array<std::uint16_t, maxRowEntries + 1> lengthBucketCounts{};
   int nonEmptyRowCount = 0;
-  for (int rowIndex = 0; rowIndex < N_offset_table_size; ++rowIndex) {
-    const int rowLength = rowCounts[rowIndex];
+  for (const std::uint16_t rowLength : multisets.rowCounts) {
     if (rowLength > 0) {
       ++lengthBucketCounts[rowLength];
       ++nonEmptyRowCount;
     }
   }
 
-  std::array<int, N_max_row_entries + 1> lengthBucketStarts{};
-  int runningOffset = 0;
-  for (int rowLength = N_max_row_entries; rowLength >= 1; --rowLength) {
-    lengthBucketStarts[rowLength] = runningOffset;
-    runningOffset += lengthBucketCounts[rowLength];
+  std::array<std::uint16_t, maxRowEntries + 1> lengthBucketStarts{};
+  std::uint16_t runningOffset = 0;
+  for (const int rowLength : std::views::iota(1, maxRowEntries + 1) | std::views::reverse) {
+    const auto bucketIndex = static_cast<std::size_t>(rowLength);
+    lengthBucketStarts[bucketIndex] = runningOffset;
+    runningOffset = static_cast<std::uint16_t>(runningOffset + lengthBucketCounts[bucketIndex]);
   }
 
-  std::vector<std::uint16_t> orderedRows(nonEmptyRowCount);
-  for (int rowIndex = 0; rowIndex < N_offset_table_size; ++rowIndex) {
-    const int rowLength = rowCounts[rowIndex];
+  std::vector<std::uint16_t> orderedRows(static_cast<std::size_t>(nonEmptyRowCount));
+  for (const auto [rowIndex, rowLength] : std::views::enumerate(multisets.rowCounts)) {
     if (rowLength > 0) {
       orderedRows[lengthBucketStarts[rowLength]++] = static_cast<std::uint16_t>(rowIndex);
     }
   }
 
-  std::array<std::uint16_t, N_offset_table_size> offsets{};
-  std::vector<std::uint16_t> noFlushLut(N_max_lut_capacity, 0u);
-  std::array<std::uint64_t, N_occupied_word_count> occupiedBits{};
+  PackedNoFlushLut packed{};
+  packed.noFlushLut.assign(maxLutCapacity, 0u);
+  std::array<std::uint64_t, occupiedWordCount> occupiedBits{};
   int firstNonFullWord = 0;
   int maxWrittenIndex = 0;
-  int maxOffset = 0;
   constexpr std::uint64_t fullWord = ~std::uint64_t{0};
 
-  for (int orderIndex = 0; orderIndex < nonEmptyRowCount; ++orderIndex) {
-    const int rowIndex = orderedRows[orderIndex];
-    const int rowBegin = rowStarts[rowIndex];
-    const int rowEnd = rowStarts[rowIndex + 1];
-    const int firstColumn = csrColumns[rowBegin];
+  for (const std::uint16_t rowIndexValue : orderedRows) {
+    const auto rowIndex = static_cast<std::size_t>(rowIndexValue);
+    const std::size_t rowBegin = rowStarts[rowIndex];
+    const std::size_t rowEnd = rowStarts[rowIndex + 1];
+    const int firstColumn = csrEntries[rowBegin].column;
     const int minWordForFirstColumn = firstColumn >> 6;
 
-    while (firstNonFullWord < N_occupied_word_count && occupiedBits[firstNonFullWord] == fullWord) {
+    while (firstNonFullWord < occupiedWordCount && occupiedBits[static_cast<std::size_t>(firstNonFullWord)] == fullWord) {
       ++firstNonFullWord;
     }
 
     int wordIndex = std::max(firstNonFullWord, minWordForFirstColumn);
     bool placed = false;
     while (!placed) {
-      if (wordIndex >= N_occupied_word_count) {
-        std::cerr << "NoFlush LUT capacity exceeded during full displacement packing\n";
-        return 1;
+      if (wordIndex >= occupiedWordCount) {
+        return std::unexpected("NoFlush LUT capacity exceeded during full displacement packing");
       }
-      std::uint64_t freeBits = ~occupiedBits[wordIndex];
+      std::uint64_t freeBits = ~occupiedBits[static_cast<std::size_t>(wordIndex)];
       if (wordIndex == minWordForFirstColumn) {
         freeBits &= (fullWord << (firstColumn & 63));
       }
@@ -348,30 +324,26 @@ int main(int argc, char **argv) {
         freeBits &= (freeBits - 1u);
         const int targetPos = (wordIndex << 6) + bitIndex;
         const int offset = targetPos - firstColumn;
-        if (offset + csrColumns[rowEnd - 1] >= N_max_lut_capacity) {
-          std::cerr << "NoFlush LUT offset exceeds uint16 capacity\n";
-          return 1;
+        if (offset + csrEntries[rowEnd - 1].column >= maxLutCapacity) {
+          return std::unexpected("NoFlush LUT offset exceeds uint16 capacity");
         }
 
-        bool fits = true;
-        for (int entryIndex = rowBegin + 1; entryIndex < rowEnd; ++entryIndex) {
-          const std::uint16_t existing = noFlushLut[offset + csrColumns[entryIndex]];
-          const bool hasCollision = existing != 0u && existing != csrScores[entryIndex];
-          if (hasCollision) {
-            fits = false;
-            break;
-          }
-        }
+        const auto rowTail = std::span<const RowEntry>{csrEntries.data() + rowBegin + 1, rowEnd - rowBegin - 1};
+        const auto hasCollision = [&packed, offset](const RowEntry entry) {
+          const std::uint16_t existing = packed.noFlushLut[static_cast<std::size_t>(offset + entry.column)];
+          return existing != 0u && existing != entry.score;
+        };
 
-        if (fits) {
-          for (int entryIndex = rowBegin; entryIndex < rowEnd; ++entryIndex) {
-            const int writePos = offset + csrColumns[entryIndex];
-            noFlushLut[writePos] = csrScores[entryIndex];
-            occupiedBits[writePos >> 6] |= (std::uint64_t{1} << (writePos & 63));
+        if (!std::ranges::any_of(rowTail, hasCollision)) {
+          const auto fullRow = std::span<const RowEntry>{csrEntries.data() + rowBegin, rowEnd - rowBegin};
+          for (const RowEntry entry : fullRow) {
+            const int writePos = offset + entry.column;
+            packed.noFlushLut[static_cast<std::size_t>(writePos)] = entry.score;
+            occupiedBits[static_cast<std::size_t>(writePos >> 6)] |= (std::uint64_t{1} << (writePos & 63));
             maxWrittenIndex = std::max(maxWrittenIndex, writePos);
           }
-          offsets[rowIndex] = static_cast<std::uint16_t>(offset);
-          maxOffset = std::max(maxOffset, offset);
+          packed.offsets[rowIndex] = static_cast<std::uint16_t>(offset);
+          packed.maxOffset = std::max(packed.maxOffset, offset);
           placed = true;
           break;
         }
@@ -381,24 +353,75 @@ int main(int argc, char **argv) {
   }
 
   const std::size_t usedLutSize = static_cast<std::size_t>(maxWrittenIndex + 1);
-  noFlushLut.resize(usedLutSize);
+  packed.noFlushLut.resize(usedLutSize);
 
-  for (int handIndex = 0; handIndex < N_no_flush_multiset_count; ++handIndex) {
-    const std::uint32_t handKey = handKeys[handIndex];
-    const std::size_t lutIndex = static_cast<std::size_t>(handKey & N_row_mask) + offsets[handKey >> N_row_shift];
-    if (lutIndex >= usedLutSize || noFlushLut[lutIndex] != handScores[handIndex]) {
-      std::cerr << "Self-verification failed on multiset " << handIndex << '\n';
-      return 1;
+  for (const auto [handIndex, handKey] : std::views::enumerate(multisets.handKeys)) {
+    const std::size_t lutIndex = static_cast<std::size_t>(handKey & rowMask) + packed.offsets[handKey >> rowShift];
+    if (lutIndex >= usedLutSize || packed.noFlushLut[lutIndex] != multisets.handScores[static_cast<std::size_t>(handIndex)]) {
+      return std::unexpected(std::format("Self-verification failed on multiset {}", handIndex));
     }
   }
 
-  const std::array<std::uint16_t, N_flush_table_size> flushLut = BuildFlushTable();
-  for (std::uint32_t mask = 0; mask < N_flush_table_size; ++mask) {
+  return packed;
+}
+
+std::expected<void, std::string> VerifyFlushLut(const std::array<std::uint16_t, flushTableSize> &flushLut) {
+  constexpr auto isInvalidFlushScore = [](const std::uint16_t score) {
+    const std::uint32_t shiftedCategory = static_cast<std::uint32_t>(score) >> 12;
+    return shiftedCategory != 6u && shiftedCategory != 9u;
+  };
+  constexpr auto hasFiveOrMoreCards = [](const std::uint32_t mask) { return std::popcount(mask) >= 5; };
+
+  for (const std::uint32_t mask : std::views::iota(0u, static_cast<std::uint32_t>(flushTableSize))) {
     if (hasFiveOrMoreCards(mask) && isInvalidFlushScore(flushLut[mask])) {
-      std::cerr << "Self-verification failed on flush mask " << mask << '\n';
-      return 1;
+      return std::unexpected(std::format("Self-verification failed on flush mask {}", mask));
     }
   }
+  return {};
+}
+
+template <typename ArrayType> void WriteFormattedArray(std::ofstream &output, const char *declaration, const ArrayType &values) {
+  output << declaration << "{\n";
+  for (const auto [entryIndex, entryValue] : std::views::enumerate(values)) {
+    const auto unsignedIndex = static_cast<std::size_t>(entryIndex);
+    if ((unsignedIndex % 16u) == 0u) {
+      output << "    ";
+    }
+    output << std::format("0x{:X}u", static_cast<std::uint32_t>(entryValue));
+    if (unsignedIndex + 1u < values.size()) {
+      output << ((unsignedIndex % 16u) == 15u ? ",\n" : ", ");
+    }
+  }
+  output << "\n};\n\n";
+}
+
+}
+
+int main(const int argc, char **argv) {
+  if (argc != 2) {
+    std::cerr << "Usage: gen_evaluator_lut_hash_tables <output_header_path>\n";
+    return 1;
+  }
+
+  const RankMultisetData multisets = EnumerateAllRankMultisets();
+  if (multisets.handKeys.size() != noFlushMultisetCount) {
+    std::cerr << "Expected 49205 7-card rank multisets, got " << multisets.handKeys.size() << '\n';
+    return 1;
+  }
+
+  const auto packedResult = PackNoFlushLut(multisets);
+  if (!packedResult) {
+    std::cerr << packedResult.error() << '\n';
+    return 1;
+  }
+
+  const std::array<std::uint16_t, flushTableSize> flushLut = BuildFlushTable();
+  if (const auto verifyResult = VerifyFlushLut(flushLut); !verifyResult) {
+    std::cerr << verifyResult.error() << '\n';
+    return 1;
+  }
+
+  const auto &[offsets, noFlushLut, maxOffset] = *packedResult;
 
   std::ofstream output(argv[1], std::ios::out | std::ios::trunc);
   if (!output.is_open()) {
@@ -410,26 +433,26 @@ int main(int argc, char **argv) {
   output << "#include <array>\n";
   output << "#include <cstdint>\n\n";
   output << "namespace poker::evaluator::lut_hash::generated {\n\n";
-  output << std::format("constexpr int N_row_shift = {};\n", N_row_shift);
-  output << std::format("constexpr std::uint32_t N_row_mask = 0x{:X}u;\n", N_row_mask);
-  output << std::format("constexpr int N_offset_table_size = {};\n", N_offset_table_size);
-  output << std::format("constexpr int N_no_flush_lut_size = {};\n", usedLutSize);
-  output << std::format("constexpr int N_flush_table_size = {};\n\n", N_flush_table_size);
+  output << std::format("constexpr int rowShift = {};\n", rowShift);
+  output << std::format("constexpr std::uint32_t rowMask = 0x{:X}u;\n", rowMask);
+  output << std::format("constexpr int offsetTableSize = {};\n", offsetTableSize);
+  output << std::format("constexpr int noFlushLutSize = {};\n", noFlushLut.size());
+  output << std::format("constexpr int flushTableSize = {};\n\n", flushTableSize);
 
-  WriteFormattedArray(output, "inline constexpr std::array<std::uint32_t, 13> kRankWeights", kRankWeights);
-  WriteFormattedArray(output, "inline constexpr std::array<std::uint16_t, N_offset_table_size> kOffsets", offsets);
-  WriteFormattedArray(output, "inline constexpr std::array<std::uint16_t, N_no_flush_lut_size> kNoFlushLut", noFlushLut);
-  WriteFormattedArray(output, "inline constexpr std::array<std::uint16_t, N_flush_table_size> kFlushLut", flushLut);
+  WriteFormattedArray(output, "inline constexpr std::array<std::uint32_t, 13> rankWeights", rankWeights);
+  WriteFormattedArray(output, "inline constexpr std::array<std::uint16_t, offsetTableSize> offsets", offsets);
+  WriteFormattedArray(output, "inline constexpr std::array<std::uint16_t, noFlushLutSize> noFlushLut", noFlushLut);
+  WriteFormattedArray(output, "inline constexpr std::array<std::uint16_t, flushTableSize> flushLut", flushLut);
 
-  output << "} // namespace poker::evaluator::lut_hash::generated\n";
+  output << "}\n";
   output.flush();
   if (!output.good()) {
     std::cerr << "Failed while writing output file: " << argv[1] << '\n';
     return 1;
   }
 
-  const std::size_t totalBytes = (offsets.size() * sizeof(std::uint16_t)) + (noFlushLut.size() * sizeof(std::uint16_t)) +
-                                 (flushLut.size() * sizeof(std::uint16_t));
+  const std::size_t totalBytes =
+      (offsets.size() * sizeof(std::uint16_t)) + (noFlushLut.size() * sizeof(std::uint16_t)) + (flushLut.size() * sizeof(std::uint16_t));
   std::cout << std::format("Generated EvaluatorLutHashTables.hpp: offsets={} noFlush={} maxOffset={} flush={} totalBytes={}\n",
                            offsets.size(), noFlushLut.size(), maxOffset, flushLut.size(), totalBytes);
   return 0;

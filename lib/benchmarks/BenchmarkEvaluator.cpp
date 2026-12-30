@@ -20,25 +20,25 @@
 
 namespace {
 
-constexpr int N_deck_size = poker::constants::N_deck_size;
-constexpr int N_community_card_count = poker::constants::N_hand_card_count - 2;
-constexpr int N_max_showdown_players = 9;
-constexpr std::size_t N_sample_hand_count = std::size_t{1} << 16;
-constexpr std::size_t N_sample_index_mask = N_sample_hand_count - 1;
-constexpr std::size_t N_showdown_table_count = std::size_t{1} << 12;
-constexpr std::size_t N_showdown_index_mask = N_showdown_table_count - 1;
-constexpr std::int64_t N_all_seven_card_combinations = 133784560;
-constexpr std::int64_t N_flop_runout_combinations = 1081;
-constexpr std::uint32_t N_rng_seed = 0x504F4B52u;
+constexpr int deckSize = poker::constants::deckSize;
+constexpr int communityCardCount = poker::constants::communityCardCount;
+constexpr int maxShowdownPlayers = 9;
+constexpr std::size_t sampleHandCount = std::size_t{1} << 16;
+constexpr std::size_t sampleIndexMask = sampleHandCount - 1;
+constexpr std::size_t showdownTableCount = std::size_t{1} << 12;
+constexpr std::size_t showdownIndexMask = showdownTableCount - 1;
+constexpr std::int64_t allSevenCardCombinations = 133784560;
+constexpr std::int64_t flopRunoutCombinations = 1081;
+constexpr std::uint32_t rngSeed = 0x504F4B52u;
 
-using DeckArray = std::array<poker::Card, N_deck_size>;
-using Hand7 = std::array<poker::Card, poker::constants::N_hand_card_count>;
-using CommunityCards = std::array<poker::Card, N_community_card_count>;
+using DeckArray = std::array<poker::Card, deckSize>;
+using Hand7 = std::array<poker::Card, poker::constants::handCardCount>;
+using CommunityCards = std::array<poker::Card, communityCardCount>;
 using HoleCards = std::pair<poker::Card, poker::Card>;
 
 struct ShowdownTable {
   CommunityCards communityCards{};
-  std::array<HoleCards, N_max_showdown_players> playerHands{};
+  std::array<HoleCards, maxShowdownPlayers> playerHands{};
 };
 
 struct BenchmarkDatasets {
@@ -49,28 +49,28 @@ struct BenchmarkDatasets {
   std::vector<Hand7> randomHands;
   std::vector<ShowdownTable> showdownTables;
   CommunityCards fixedFlopBaseHand{};
-  std::array<poker::Card, N_deck_size - N_community_card_count> remainingFlopDeck{};
+  std::array<poker::Card, deckSize - communityCardCount> remainingFlopDeck{};
 };
 
 DeckArray MakeFullDeck() { return poker::Card::AllCards(); }
 
 bool HasFlush(const Hand7 &hand) {
   constexpr auto hasAtLeastFive = [](const std::uint8_t count) { return count >= 5; };
-  std::array<std::uint8_t, poker::constants::N_suit_count> suitCounts{};
+  std::array<std::uint8_t, poker::constants::suitCount> suitCounts{};
   for (const poker::Card &card : hand) {
     const int suitIndex = static_cast<int>(card.suit) - 1;
-    ++suitCounts[suitIndex];
+    ++suitCounts[static_cast<std::size_t>(suitIndex)];
   }
   return std::ranges::any_of(suitCounts, hasAtLeastFive);
 }
 
 Hand7 DealRandomHand(DeckArray &deck, std::mt19937 &rng) {
   Hand7 hand{};
-  for (int cardIndex = 0; cardIndex < poker::constants::N_hand_card_count; ++cardIndex) {
-    std::uniform_int_distribution<int> distribution(cardIndex, N_deck_size - 1);
+  for (const int cardIndex : std::views::iota(0, poker::constants::handCardCount)) {
+    std::uniform_int_distribution<int> distribution(cardIndex, deckSize - 1);
     const int swapIndex = distribution(rng);
-    std::swap(deck[cardIndex], deck[swapIndex]);
-    hand[cardIndex] = deck[cardIndex];
+    std::swap(deck[static_cast<std::size_t>(cardIndex)], deck[static_cast<std::size_t>(swapIndex)]);
+    hand[static_cast<std::size_t>(cardIndex)] = deck[static_cast<std::size_t>(cardIndex)];
   }
   return hand;
 }
@@ -79,8 +79,8 @@ std::vector<Hand7> GenerateRandomHands(const std::uint32_t seed) {
   std::mt19937 rng(seed);
   DeckArray deck = MakeFullDeck();
   std::vector<Hand7> hands;
-  hands.reserve(N_sample_hand_count);
-  for (std::size_t handIndex = 0; handIndex < N_sample_hand_count; ++handIndex) {
+  hands.reserve(sampleHandCount);
+  for ([[maybe_unused]] const std::size_t handIndex : std::views::iota(std::size_t{0}, sampleHandCount)) {
     hands.push_back(DealRandomHand(deck, rng));
   }
   return hands;
@@ -90,8 +90,8 @@ std::vector<Hand7> GenerateNonFlushHands(const std::uint32_t seed) {
   std::mt19937 rng(seed);
   DeckArray deck = MakeFullDeck();
   std::vector<Hand7> hands;
-  hands.reserve(N_sample_hand_count);
-  while (hands.size() < N_sample_hand_count) {
+  hands.reserve(sampleHandCount);
+  while (hands.size() < sampleHandCount) {
     const Hand7 candidate = DealRandomHand(deck, rng);
     if (!HasFlush(candidate)) {
       hands.push_back(candidate);
@@ -104,47 +104,47 @@ std::vector<Hand7> GenerateFlushHands(const std::uint32_t seed) {
   std::mt19937 rng(seed);
   // Combinatorial counts C(13,k) * C(39,7-k) for 5-, 6-, and 7-suited hands.
   std::discrete_distribution<int> suitedCountDist({953757.0, 66924.0, 1716.0});
-  std::uniform_int_distribution<int> suitDist(0, poker::constants::N_suit_count - 1);
+  std::uniform_int_distribution<int> suitDist(0, poker::constants::suitCount - 1);
 
-  std::array<std::array<poker::Card, poker::constants::N_rank_count>, poker::constants::N_suit_count> cardsBySuit{};
-  std::array<std::array<poker::Card, N_deck_size - poker::constants::N_rank_count>, poker::constants::N_suit_count> offsuitPools{};
-  for (int suitIndex = 0; suitIndex < poker::constants::N_suit_count; ++suitIndex) {
+  std::array<std::array<poker::Card, poker::constants::rankCount>, poker::constants::suitCount> cardsBySuit{};
+  std::array<std::array<poker::Card, deckSize - poker::constants::rankCount>, poker::constants::suitCount> offsuitPools{};
+  for (const int suitIndex : std::views::iota(0, poker::constants::suitCount)) {
     int offsuitCursor = 0;
-    for (int candidateSuitIndex = 0; candidateSuitIndex < poker::constants::N_suit_count; ++candidateSuitIndex) {
+    for (const int candidateSuitIndex : std::views::iota(0, poker::constants::suitCount)) {
       const auto suit = static_cast<poker::Suit>(candidateSuitIndex + 1);
-      for (int rankIndex = 0; rankIndex < poker::constants::N_rank_count; ++rankIndex) {
+      for (const int rankIndex : std::views::iota(0, poker::constants::rankCount)) {
         const poker::Card card{suit, static_cast<poker::Rank>(rankIndex + 1)};
         if (candidateSuitIndex == suitIndex) {
-          cardsBySuit[suitIndex][rankIndex] = card;
+          cardsBySuit[static_cast<std::size_t>(suitIndex)][static_cast<std::size_t>(rankIndex)] = card;
         } else {
-          offsuitPools[suitIndex][offsuitCursor++] = card;
+          offsuitPools[static_cast<std::size_t>(suitIndex)][static_cast<std::size_t>(offsuitCursor++)] = card;
         }
       }
     }
   }
 
   std::vector<Hand7> hands;
-  hands.reserve(N_sample_hand_count);
-  for (std::size_t handIndex = 0; handIndex < N_sample_hand_count; ++handIndex) {
+  hands.reserve(sampleHandCount);
+  for ([[maybe_unused]] const std::size_t handIndex : std::views::iota(std::size_t{0}, sampleHandCount)) {
     const int suitedCount = 5 + suitedCountDist(rng);
     const int flushSuitIndex = suitDist(rng);
-    auto &suitedPool = cardsBySuit[flushSuitIndex];
-    auto &offsuitPool = offsuitPools[flushSuitIndex];
+    auto &suitedPool = cardsBySuit[static_cast<std::size_t>(flushSuitIndex)];
+    auto &offsuitPool = offsuitPools[static_cast<std::size_t>(flushSuitIndex)];
 
     Hand7 hand{};
-    for (int cardIndex = 0; cardIndex < suitedCount; ++cardIndex) {
-      std::uniform_int_distribution<int> pickDist(cardIndex, poker::constants::N_rank_count - 1);
+    for (const int cardIndex : std::views::iota(0, suitedCount)) {
+      std::uniform_int_distribution<int> pickDist(cardIndex, poker::constants::rankCount - 1);
       const int swapIndex = pickDist(rng);
-      std::swap(suitedPool[cardIndex], suitedPool[swapIndex]);
-      hand[cardIndex] = suitedPool[cardIndex];
+      std::swap(suitedPool[static_cast<std::size_t>(cardIndex)], suitedPool[static_cast<std::size_t>(swapIndex)]);
+      hand[static_cast<std::size_t>(cardIndex)] = suitedPool[static_cast<std::size_t>(cardIndex)];
     }
 
-    const int offsuitCount = poker::constants::N_hand_card_count - suitedCount;
-    for (int cardIndex = 0; cardIndex < offsuitCount; ++cardIndex) {
+    const int offsuitCount = poker::constants::handCardCount - suitedCount;
+    for (const int cardIndex : std::views::iota(0, offsuitCount)) {
       std::uniform_int_distribution<int> pickDist(cardIndex, static_cast<int>(offsuitPool.size()) - 1);
       const int swapIndex = pickDist(rng);
-      std::swap(offsuitPool[cardIndex], offsuitPool[swapIndex]);
-      hand[suitedCount + cardIndex] = offsuitPool[cardIndex];
+      std::swap(offsuitPool[static_cast<std::size_t>(cardIndex)], offsuitPool[static_cast<std::size_t>(swapIndex)]);
+      hand[static_cast<std::size_t>(suitedCount + cardIndex)] = offsuitPool[static_cast<std::size_t>(cardIndex)];
     }
 
     std::ranges::shuffle(hand, rng);
@@ -157,8 +157,8 @@ std::vector<Hand7> GenerateMixedFlushHands(const std::vector<Hand7> &flushHands,
   std::mt19937 rng(seed);
   std::bernoulli_distribution pickFlushDist(0.5);
   std::vector<Hand7> hands;
-  hands.reserve(N_sample_hand_count);
-  for (std::size_t handIndex = 0; handIndex < N_sample_hand_count; ++handIndex) {
+  hands.reserve(sampleHandCount);
+  for (const std::size_t handIndex : std::views::iota(std::size_t{0}, sampleHandCount)) {
     hands.push_back(pickFlushDist(rng) ? flushHands[handIndex] : nonFlushHands[handIndex]);
   }
   return hands;
@@ -167,59 +167,51 @@ std::vector<Hand7> GenerateMixedFlushHands(const std::vector<Hand7> &flushHands,
 std::vector<ShowdownTable> GenerateShowdownTables(const std::uint32_t seed) {
   std::mt19937 rng(seed);
   DeckArray deck = MakeFullDeck();
-  constexpr int N_cards_per_table = N_community_card_count + N_max_showdown_players * 2;
+  constexpr int cardsPerTable = communityCardCount + maxShowdownPlayers * 2;
   std::vector<ShowdownTable> tables;
-  tables.reserve(N_showdown_table_count);
+  tables.reserve(showdownTableCount);
 
-  for (std::size_t tableIndex = 0; tableIndex < N_showdown_table_count; ++tableIndex) {
-    for (int cardIndex = 0; cardIndex < N_cards_per_table; ++cardIndex) {
-      std::uniform_int_distribution<int> distribution(cardIndex, N_deck_size - 1);
+  for ([[maybe_unused]] const std::size_t tableIndex : std::views::iota(std::size_t{0}, showdownTableCount)) {
+    for (const int cardIndex : std::views::iota(0, cardsPerTable)) {
+      std::uniform_int_distribution<int> distribution(cardIndex, deckSize - 1);
       const int swapIndex = distribution(rng);
-      std::swap(deck[cardIndex], deck[swapIndex]);
+      std::swap(deck[static_cast<std::size_t>(cardIndex)], deck[static_cast<std::size_t>(swapIndex)]);
     }
 
     ShowdownTable table{};
-    for (int boardIndex = 0; boardIndex < N_community_card_count; ++boardIndex) {
-      table.communityCards[boardIndex] = deck[boardIndex];
-    }
-    for (int playerIndex = 0; playerIndex < N_max_showdown_players; ++playerIndex) {
-      const int holeOffset = N_community_card_count + playerIndex * 2;
-      table.playerHands[playerIndex] = HoleCards{deck[holeOffset], deck[holeOffset + 1]};
+    std::ranges::copy(std::span<const poker::Card>{deck.data(), communityCardCount}, table.communityCards.begin());
+    for (const int playerIndex : std::views::iota(0, maxShowdownPlayers)) {
+      const auto holeOffset = static_cast<std::size_t>(communityCardCount + playerIndex * 2);
+      table.playerHands[static_cast<std::size_t>(playerIndex)] = HoleCards{deck[holeOffset], deck[holeOffset + 1]};
     }
     tables.push_back(table);
   }
   return tables;
 }
 
-std::array<poker::Card, N_deck_size - N_community_card_count> BuildRemainingFlopDeck(const DeckArray &fullDeck,
-                                                                                     const CommunityCards &fixedFlopBaseHand) {
-  const auto isInBaseHand = [&fixedFlopBaseHand](const poker::Card &candidate) {
-    return std::ranges::any_of(
-        fixedFlopBaseHand, [&candidate](const poker::Card &baseCard) { return baseCard.suit == candidate.suit && baseCard.rank == candidate.rank; });
+std::array<poker::Card, deckSize - communityCardCount> BuildRemainingFlopDeck(const DeckArray &fullDeck,
+                                                                               const CommunityCards &fixedFlopBaseHand) {
+  const auto isNotInBaseHand = [&fixedFlopBaseHand](const poker::Card &candidate) {
+    return std::ranges::none_of(fixedFlopBaseHand, [&candidate](const poker::Card &baseCard) { return baseCard == candidate; });
   };
 
-  std::array<poker::Card, N_deck_size - N_community_card_count> remainingDeck{};
-  int remainingIndex = 0;
-  for (const poker::Card &card : fullDeck) {
-    if (!isInBaseHand(card)) {
-      remainingDeck[remainingIndex++] = card;
-    }
-  }
+  std::array<poker::Card, deckSize - communityCardCount> remainingDeck{};
+  std::ranges::copy_if(fullDeck, remainingDeck.begin(), isNotInBaseHand);
   return remainingDeck;
 }
 
 const BenchmarkDatasets &GetDatasets() {
-  static const BenchmarkDatasets datasets = []() {
+  static const BenchmarkDatasets datasets = [] {
     BenchmarkDatasets built{};
     built.fullDeck = MakeFullDeck();
-    built.flushHands = GenerateFlushHands(N_rng_seed + 1u);
-    built.nonFlushHands = GenerateNonFlushHands(N_rng_seed + 2u);
-    built.mixedFlushHands = GenerateMixedFlushHands(built.flushHands, built.nonFlushHands, N_rng_seed + 3u);
-    built.randomHands = GenerateRandomHands(N_rng_seed + 4u);
-    built.showdownTables = GenerateShowdownTables(N_rng_seed + 5u);
+    built.flushHands = GenerateFlushHands(rngSeed + 1u);
+    built.nonFlushHands = GenerateNonFlushHands(rngSeed + 2u);
+    built.mixedFlushHands = GenerateMixedFlushHands(built.flushHands, built.nonFlushHands, rngSeed + 3u);
+    built.randomHands = GenerateRandomHands(rngSeed + 4u);
+    built.showdownTables = GenerateShowdownTables(rngSeed + 5u);
     built.fixedFlopBaseHand = CommunityCards{
-        poker::Card{poker::Suit::Spades, poker::Rank::Ace},    poker::Card{poker::Suit::Spades, poker::Rank::King},
-        poker::Card{poker::Suit::Spades, poker::Rank::Queen},  poker::Card{poker::Suit::Hearts, poker::Rank::Jack},
+        poker::Card{poker::Suit::Spades, poker::Rank::Ace},   poker::Card{poker::Suit::Spades, poker::Rank::King},
+        poker::Card{poker::Suit::Spades, poker::Rank::Queen}, poker::Card{poker::Suit::Hearts, poker::Rank::Jack},
         poker::Card{poker::Suit::Diamond, poker::Rank::Seven},
     };
     built.remainingFlopDeck = BuildRemainingFlopDeck(built.fullDeck, built.fixedFlopBaseHand);
@@ -237,7 +229,7 @@ template <poker::types::Evaluator EvaluatorType> void BenchmarkHandPool(benchmar
     auto score = EvaluatorType::Evaluate(std::span<const poker::Card>{hands[handIndex]});
     benchmark::DoNotOptimize(score);
     // Power-of-two mask avoids modulo overhead inside the hot loop.
-    handIndex = (handIndex + 1) & N_sample_index_mask;
+    handIndex = (handIndex + 1) & sampleIndexMask;
   }
   state.SetItemsProcessed(static_cast<std::int64_t>(state.iterations()));
 }
@@ -271,12 +263,12 @@ template <poker::types::Evaluator EvaluatorType> void BenchmarkGameplayShowdown(
     const std::span<const poker::Card> communitySpan{table.communityCards};
     std::uint32_t winningScore = 0;
     for (int playerIndex = 0; playerIndex < playerCount; ++playerIndex) {
-      const auto playerScore = static_cast<std::uint32_t>(EvaluatorType::Evaluate(table.playerHands[playerIndex], communitySpan));
+      const auto playerScore = static_cast<std::uint32_t>(EvaluatorType::Evaluate(table.playerHands[static_cast<std::size_t>(playerIndex)], communitySpan));
       winningScore = std::max(winningScore, playerScore);
     }
     benchmark::DoNotOptimize(winningScore);
     // Power-of-two mask avoids modulo overhead inside the hot loop.
-    tableIndex = (tableIndex + 1) & N_showdown_index_mask;
+    tableIndex = (tableIndex + 1) & showdownIndexMask;
   }
   state.SetItemsProcessed(static_cast<std::int64_t>(state.iterations()) * playerCount);
 }
@@ -296,15 +288,15 @@ template <poker::types::Evaluator EvaluatorType> void BenchmarkFlopEquityRollout
   for ([[maybe_unused]] const auto iteration : state) {
     std::uint64_t scoreChecksum = 0;
     for (int turnIndex = 0; turnIndex < remainingCount - 1; ++turnIndex) {
-      hand[5] = datasets.remainingFlopDeck[turnIndex];
+      hand[5] = datasets.remainingFlopDeck[static_cast<std::size_t>(turnIndex)];
       for (int riverIndex = turnIndex + 1; riverIndex < remainingCount; ++riverIndex) {
-        hand[6] = datasets.remainingFlopDeck[riverIndex];
+        hand[6] = datasets.remainingFlopDeck[static_cast<std::size_t>(riverIndex)];
         scoreChecksum += static_cast<std::uint64_t>(EvaluatorType::Evaluate(handSpan));
       }
     }
     benchmark::DoNotOptimize(scoreChecksum);
   }
-  state.SetItemsProcessed(static_cast<std::int64_t>(state.iterations()) * N_flop_runout_combinations);
+  state.SetItemsProcessed(static_cast<std::int64_t>(state.iterations()) * flopRunoutCombinations);
 }
 
 template <poker::types::Evaluator EvaluatorType> void BenchmarkAllSevenCardCombinations(benchmark::State &state) {
@@ -317,20 +309,20 @@ template <poker::types::Evaluator EvaluatorType> void BenchmarkAllSevenCardCombi
 
   for ([[maybe_unused]] const auto iteration : state) {
     std::uint64_t scoreChecksum = 0;
-    for (int firstCard = 0; firstCard <= N_deck_size - 7; ++firstCard) {
-      hand[0] = deck[firstCard];
-      for (int secondCard = firstCard + 1; secondCard <= N_deck_size - 6; ++secondCard) {
-        hand[1] = deck[secondCard];
-        for (int thirdCard = secondCard + 1; thirdCard <= N_deck_size - 5; ++thirdCard) {
-          hand[2] = deck[thirdCard];
-          for (int fourthCard = thirdCard + 1; fourthCard <= N_deck_size - 4; ++fourthCard) {
-            hand[3] = deck[fourthCard];
-            for (int fifthCard = fourthCard + 1; fifthCard <= N_deck_size - 3; ++fifthCard) {
-              hand[4] = deck[fifthCard];
-              for (int sixthCard = fifthCard + 1; sixthCard <= N_deck_size - 2; ++sixthCard) {
-                hand[5] = deck[sixthCard];
-                for (int seventhCard = sixthCard + 1; seventhCard <= N_deck_size - 1; ++seventhCard) {
-                  hand[6] = deck[seventhCard];
+    for (int firstCard = 0; firstCard <= deckSize - 7; ++firstCard) {
+      hand[0] = deck[static_cast<std::size_t>(firstCard)];
+      for (int secondCard = firstCard + 1; secondCard <= deckSize - 6; ++secondCard) {
+        hand[1] = deck[static_cast<std::size_t>(secondCard)];
+        for (int thirdCard = secondCard + 1; thirdCard <= deckSize - 5; ++thirdCard) {
+          hand[2] = deck[static_cast<std::size_t>(thirdCard)];
+          for (int fourthCard = thirdCard + 1; fourthCard <= deckSize - 4; ++fourthCard) {
+            hand[3] = deck[static_cast<std::size_t>(fourthCard)];
+            for (int fifthCard = fourthCard + 1; fifthCard <= deckSize - 3; ++fifthCard) {
+              hand[4] = deck[static_cast<std::size_t>(fifthCard)];
+              for (int sixthCard = fifthCard + 1; sixthCard <= deckSize - 2; ++sixthCard) {
+                hand[5] = deck[static_cast<std::size_t>(sixthCard)];
+                for (int seventhCard = sixthCard + 1; seventhCard <= deckSize - 1; ++seventhCard) {
+                  hand[6] = deck[static_cast<std::size_t>(seventhCard)];
                   scoreChecksum += static_cast<std::uint64_t>(EvaluatorType::Evaluate(handSpan));
                 }
               }
@@ -341,7 +333,7 @@ template <poker::types::Evaluator EvaluatorType> void BenchmarkAllSevenCardCombi
     }
     benchmark::DoNotOptimize(scoreChecksum);
   }
-  state.SetItemsProcessed(static_cast<std::int64_t>(state.iterations()) * N_all_seven_card_combinations);
+  state.SetItemsProcessed(static_cast<std::int64_t>(state.iterations()) * allSevenCardCombinations);
 }
 
 template <poker::types::Evaluator EvaluatorType> class EvaluatorBenchmarkRegistrar {
@@ -367,4 +359,4 @@ public:
 const EvaluatorBenchmarkRegistrar<poker::evaluator::dp_hash::EvaluatorDpHash> dpHashBenchmarks{"EvaluatorDpHash"};
 const EvaluatorBenchmarkRegistrar<poker::evaluator::lut_hash::EvaluatorLutHash> lutHashBenchmarks{"EvaluatorLutHash"};
 
-} // namespace
+}

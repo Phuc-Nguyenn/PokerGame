@@ -2,43 +2,46 @@
 
 namespace poker {
 
-std::ostream &operator<<(std::ostream &o, Suit s) {
-  switch (s) {
+std::ostream &operator<<(std::ostream &output, const Suit suit) {
+  switch (suit) {
   case Suit::Unassigned:
-    o << "Unassigned";
+    output << "Unassigned";
     break;
   case Suit::Spades:
-    o << "Spades";
+    output << "Spades";
     break;
   case Suit::Clubs:
-    o << "Clubs";
+    output << "Clubs";
+    break;
   case Suit::Diamond:
-    o << "Diamond";
+    output << "Diamond";
     break;
   case Suit::Hearts:
-    o << "Hearts";
+    output << "Hearts";
     break;
   }
-  return o;
+  return output;
 }
 
-std::ostream &operator<<(std::ostream &o, Rank r) {
-  switch (r) {
+std::ostream &operator<<(std::ostream &output, const Rank rank) {
+  switch (rank) {
   case Rank::Unassigned:
+    output << "Unassigned";
+    break;
   case Rank::Ace:
-    o << 'A';
+    output << 'A';
     break;
   case Rank::Ten:
-    o << 'T';
+    output << 'T';
     break;
   case Rank::Jack:
-    o << 'J';
+    output << 'J';
     break;
   case Rank::Queen:
-    o << "Q";
+    output << 'Q';
     break;
   case Rank::King:
-    o << "K";
+    output << 'K';
     break;
   case Rank::Two:
   case Rank::Three:
@@ -48,15 +51,15 @@ std::ostream &operator<<(std::ostream &o, Rank r) {
   case Rank::Seven:
   case Rank::Eight:
   case Rank::Nine:
-    o << static_cast<int>(r);
+    output << static_cast<int>(rank);
     break;
   }
-  return o;
+  return output;
 }
 
-std::ostream &operator<<(std::ostream &o, Card c) {
-  o << c.rank << " of " << c.suit;
-  return o;
+std::ostream &operator<<(std::ostream &output, const Card card) {
+  output << card.rank << " of " << card.suit;
+  return output;
 }
 
-} // namespace poker
+}

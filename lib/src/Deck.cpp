@@ -1,70 +1,41 @@
 #include "Deck.hpp"
-#include "Contract.hpp"
-#include "Error.hpp"
-#include <expected>
+#include "contract.hpp"
+
 #include <format>
 #include <tracy/Tracy.hpp>
+#include <utility>
 
 namespace poker {
 
-Deck::Deck() : rd_{}, gen_{rd_()} {
-  for (Deck::IthCard cardIndex = 0; cardIndex < DECK_SIZE; ++cardIndex) {
-    deck_[cardIndex] = {Card::CardAtIdx(cardIndex), true};
-  }
-}
+Deck::Deck() : generator_{randomDevice_()} {}
 
-void Deck::Reset() { ResetDeck(); }
+void Deck::Reset() { numCardsLeft_ = static_cast<std::uint8_t>(constants::deckSize); }
 
-std::uint8_t Deck::GetNumCardsLeft() { return numCardsLeft_; }
-
-void Deck::ResetDeck() {
-  ZoneScoped;
-  std::ranges::for_each(deck_, [](auto &inDeck) { inDeck = true; }, &DeckCard::inDeck);
-  numCardsLeft_ = DECK_SIZE;
-}
+std::uint8_t Deck::GetNumCardsLeft() const { return numCardsLeft_; }
 
 std::expected<std::pair<Card, Card>, errors::AppError> Deck::DealTwoCards() {
   ZoneScoped;
-  std::pair<Card, Card> cards;
-  {
-    auto result = DrawRandomCard();
-    if (!result)
-      return std::unexpected(result.error());
-    cards.first = result.value();
-  }
-  {
-    auto result = DrawRandomCard();
-    if (!result)
-      return std::unexpected(result.error());
-    cards.second = result.value();
-  }
-  return cards;
-};
+  return DrawRandomCard().and_then([this](const Card firstCard) {
+    return DrawRandomCard().transform([firstCard](const Card secondCard) { return std::pair<Card, Card>{firstCard, secondCard}; });
+  });
+}
 
 std::expected<Card, errors::AppError> Deck::DrawRandomCard() {
   ZoneScoped;
-  PRECOND(numCardsLeft_ >= 0, numCardsLeft_);
-  PRECOND(numCardsLeft_ <= 52, numCardsLeft_);
+  PRECOND(numCardsLeft_ <= constants::deckSize, numCardsLeft_);
 
   if (numCardsLeft_ == 0) {
-    return std::unexpected(errors::AppError(
-        errors::SimError::NoCardsLeft,
-        std::format("cannot draw card from empty deck. cards left=[{}]", numCardsLeft_)));
-  };
+    return std::unexpected(
+        errors::AppError(errors::SimError::NoCardsLeft, std::format("cannot draw card from empty deck. cards_left=[{}]", numCardsLeft_)));
+  }
 
-  std::uniform_int_distribution<std::uint8_t> distr(0, numCardsLeft_ - 1);
-  auto randNthCard = distr(gen_);
+  std::uniform_int_distribution<int> distribution(0, static_cast<int>(numCardsLeft_) - 1);
+  const int randomIndex = distribution(generator_);
+  const int swapIndex = static_cast<int>(numCardsLeft_) - 1;
 
-  ASSERT(randNthCard >= 0, randNthCard)
-  ASSERT(randNthCard < DECK_SIZE, randNthCard);
-
-  auto it = GetNthCardInDeck(deck_, randNthCard);
-
-  ASSERT(it, "num cards left was not zero so we should have gotten a card from the deck");
-  ASSERT(it->inDeck, "drawing a card form the deck expects the card to have been in the deck");
-  it->inDeck = false;
-  numCardsLeft_--;
-  return it->value;
+  std::swap(cards_[static_cast<std::size_t>(randomIndex)], cards_[static_cast<std::size_t>(swapIndex)]);
+  --numCardsLeft_;
+  return cards_[numCardsLeft_];
 }
 
-} // namespace poker
+}

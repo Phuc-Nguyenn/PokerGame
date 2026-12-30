@@ -1,29 +1,41 @@
 #pragma once
 
-#include <boost/asio/any_io_executor.hpp>
-#include <expected>
-#include <memory>
-#include <string_view>
-
 #include "Connection.hpp"
 #include "PlayerBase.hpp"
-#include "PlayerConfig.hpp"
 #include "Serializer.hpp"
+
+#include <boost/asio/any_io_executor.hpp>
+#include <cstdint>
+#include <expected>
+#include <memory>
+#include <nlohmann/json.hpp>
+#include <string>
+#include <string_view>
 
 namespace poker {
 
 class HttpPlayer : public PlayerBase {
 public:
-  HttpPlayer(const config::GameConfig &gameConfig, config::HttpPlayerConfig config);
+  static constexpr std::string_view type() { return "http"; }
 
-  std::expected<common::Action, errors::AppError> PromptNextAction(common::RoundState state) override;
+  struct Config {
+    std::string name{};
+    std::string hostname{};
+    std::uint16_t port{};
+
+    static std::expected<Config, errors::AppError> FromJson(const nlohmann::json &json, std::string_view scope = "players");
+  };
+
+  HttpPlayer(const config::GameConfig &gameConfig, Config config);
+
+  std::expected<common::Action, errors::AppError> PromptNextAction(const common::RoundState &state) override;
 
   std::expected<void, errors::AppError> Connect(boost::asio::any_io_executor executor) override;
 
 private:
   std::unique_ptr<Connection> connection_;
-  poker::serializer::json::JsonSerializer serializer_;
-  config::HttpPlayerConfig config_;
+  serializer::json::JsonSerializer serializer_;
+  Config config_;
 };
 
-} // namespace poker
+}

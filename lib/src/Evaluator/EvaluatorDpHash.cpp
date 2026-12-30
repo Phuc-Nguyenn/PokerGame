@@ -3,139 +3,156 @@
 #include "contract.hpp"
 
 #include <algorithm>
+#include <array>
 #include <bit>
+#include <format>
+#include <ranges>
 #include <tracy/Tracy.hpp>
+#include <tuple>
 
 namespace poker::evaluator::dp_hash {
 
-std::uint32_t Eval5NoFlush(std::span<const int, 5> ranks);
-std::uint32_t BestOf7NoFlush(std::span<const int, constants::N_hand_card_count> ranks);
+std::uint32_t Eval5NoFlush(std::span<const std::uint8_t, 5> ranks);
+std::uint32_t BestOf7NoFlush(std::span<const std::uint8_t, constants::handCardCount> ranks);
 
-void GenNoFlushTable(int rankPosition, int cardsLeft, std::array<std::uint8_t, constants::N_rank_count> &rankCounts,
-                     std::array<std::uint32_t, N_no_flush_table_size> &noFlushTable) {
-  PRECOND(rankPosition >= 0 && rankPosition <= constants::N_rank_count, std::format("pos=[{}] max_pos=[{}]", rankPosition, constants::N_rank_count));
-  PRECOND(cardsLeft >= 0 && cardsLeft <= constants::N_hand_card_count, std::format("left=[{}] max_left=[{}]", cardsLeft, constants::N_hand_card_count));
+std::array<std::uint32_t, noFlushTableSize> BuildNoFlushTable() {
+  ZoneScoped;
+  constexpr auto isValidPosition = [](const int position) { return position >= 0 && position <= constants::rankCount; };
+  constexpr auto isValidCardsLeft = [](const int remaining) { return remaining >= 0 && remaining <= constants::handCardCount; };
+  constexpr auto isValidHash = [](const int hashValue) { return hashValue >= 0 && hashValue < noFlushTableSize; };
 
-  // recurse until
-  if (rankPosition == constants::N_rank_count) {
-    if (cardsLeft != 0)
+  std::array<std::uint32_t, noFlushTableSize> noFlushTable{};
+  std::array<std::uint8_t, constants::rankCount> rankCounts{};
+
+  const auto generate = [&](this const auto &self, const int rankPosition, const int cardsLeft) -> void {
+    PRECOND(isValidPosition(rankPosition), std::format("pos=[{}] max_pos=[{}]", rankPosition, constants::rankCount));
+    PRECOND(isValidCardsLeft(cardsLeft), std::format("left=[{}] max_left=[{}]", cardsLeft, constants::handCardCount));
+
+    if (rankPosition == constants::rankCount) {
+      if (cardsLeft != 0) {
+        return;
+      }
+
+      std::array<std::uint8_t, constants::handCardCount> ranks{};
+      auto writeIterator = ranks.begin();
+      for (const auto [rankIndex, count] : std::views::enumerate(rankCounts)) {
+        writeIterator = std::fill_n(writeIterator, count, static_cast<std::uint8_t>(rankIndex));
+      }
+
+      const int writtenCount = static_cast<int>(std::distance(ranks.begin(), writeIterator));
+      ASSERT(writtenCount == constants::handCardCount, std::format("n=[{}] expected=[{}]", writtenCount, constants::handCardCount));
+
+      const int hash = HashNQuinaryK(rankCounts, constants::handCardCount);
+      ASSERT(isValidHash(hash), std::format("hash=[{}] table_size=[{}]", hash, noFlushTableSize));
+      noFlushTable[static_cast<std::size_t>(hash)] = BestOf7NoFlush(ranks);
       return;
+    }
 
-    std::array<int, constants::N_hand_card_count> ranks{};
-    int cardIndex = 0;
-    for (int rankIndex = 0; rankIndex < constants::N_rank_count; ++rankIndex)
-      for (int copyIndex = 0; copyIndex < rankCounts[rankIndex]; ++copyIndex)
-        ranks[cardIndex++] = rankIndex;
+    const int maxCount = std::min(constants::suitCount, cardsLeft);
+    for (const int count : std::views::iota(0, maxCount + 1)) {
+      rankCounts[static_cast<std::size_t>(rankPosition)] = static_cast<std::uint8_t>(count);
+      self(rankPosition + 1, cardsLeft - count);
+    }
+    rankCounts[static_cast<std::size_t>(rankPosition)] = 0;
+  };
 
-    ASSERT(cardIndex == constants::N_hand_card_count, std::format("n=[{}] expected=[{}]", cardIndex, constants::N_hand_card_count));
-
-    const int hash = HashNQuinaryK(rankCounts.data(), constants::N_rank_count, constants::N_hand_card_count);
-    ASSERT(hash >= 0 && hash < N_no_flush_table_size, std::format("hash=[{}] table_size=[{}]", hash, N_no_flush_table_size));
-    noFlushTable[hash] = BestOf7NoFlush(ranks);
-    return;
-  }
-
-  const int maxCount = std::min(constants::N_suit_count, cardsLeft);
-  for (int count = 0; count <= maxCount; ++count) {
-    rankCounts[rankPosition] = static_cast<std::uint8_t>(count);
-    GenNoFlushTable(rankPosition + 1, cardsLeft - count, rankCounts, noFlushTable);
-  }
-  rankCounts[rankPosition] = 0;
+  generate(0, constants::handCardCount);
+  return noFlushTable;
 }
 
-void BuildFlushTable(std::array<std::uint32_t, N_flush_table_size> &flushTable) {
+std::array<std::uint32_t, flushTableSize> BuildFlushTable() {
   ZoneScoped;
-  const auto hasFiveOrMoreCards = [](std::uint32_t mask) { return std::popcount(mask) >= 5; };
-  // Shifts the 5-bit window [top..top-4] down to bits 4..0 and checks if all 5 bits (0b11111 = 31) are set.
-  const auto hasStraightEndingAt = [](std::uint32_t mask, int top) { return ((mask >> (top - 4)) & 31u) == 31u; };
-  // Checks if Ace (bit 12) and 5-4-3-2 (bits 3..0) are all set: 0x100F = 0b1_0000_0000_1111.
-  const auto hasWheelStraight = [](std::uint32_t mask) { return (mask & 0x100Fu) == 0x100Fu; };
-  // Tests whether rank bit rankIndex is set in the 13-bit suit mask.
-  const auto hasRankBit = [](std::uint32_t mask, int rankIndex) { return (mask & (1u << rankIndex)) != 0u; };
+  constexpr auto hasFiveOrMoreCards = [](const std::uint32_t mask) { return std::popcount(mask) >= 5; };
+  // Shifts the 5-bit window [top..top-4] to bits 4..0 and checks all 5 bits (0b11111).
+  constexpr auto hasStraightEndingAt = [](const std::uint32_t mask, const int top) { return ((mask >> (top - 4)) & 31u) == 31u; };
+  // Checks Ace (bit 12) and 5-4-3-2 (bits 3..0): 0x100F.
+  constexpr auto hasWheelStraight = [](const std::uint32_t mask) { return (mask & 0x100Fu) == 0x100Fu; };
+  constexpr auto hasRankBit = [](const std::uint32_t mask, const int rankIndex) { return (mask & (1u << rankIndex)) != 0u; };
 
-  // iterate through all 13bit numbers that make a flush
-  for (std::uint32_t mask = 0; mask < N_flush_table_size; ++mask) {
-    if (!hasFiveOrMoreCards(mask))
+  std::array<std::uint32_t, flushTableSize> flushTable{};
+  for (const std::uint32_t mask : std::views::iota(0u, static_cast<std::uint32_t>(flushTableSize))) {
+    if (!hasFiveOrMoreCards(mask)) {
       continue;
-
-    int straightFlushTop = -1;
-    for (int top = constants::N_rank_count - 1; top >= 4; --top) {
-      if (hasStraightEndingAt(mask, top)) {
-        straightFlushTop = top;
-        break;
-      }
     }
-    if (straightFlushTop < 0 && hasWheelStraight(mask))
+
+    const auto straightCandidates = std::views::iota(4, constants::rankCount) | std::views::reverse;
+    const auto straightTopIterator =
+        std::ranges::find_if(straightCandidates, [mask, hasStraightEndingAt](const int top) { return hasStraightEndingAt(mask, top); });
+    int straightFlushTop = straightTopIterator != straightCandidates.end() ? *straightTopIterator : -1;
+    if (straightFlushTop < 0 && hasWheelStraight(mask)) {
       straightFlushTop = 3;
+    }
 
     if (straightFlushTop >= 0) {
-      flushTable[mask] = (static_cast<std::uint32_t>(common::HandCategory::StraightFlush) << 20) | (static_cast<std::uint32_t>(straightFlushTop) << 16);
+      flushTable[mask] =
+          (static_cast<std::uint32_t>(common::HandCategory::StraightFlush) << 20) | (static_cast<std::uint32_t>(straightFlushTop) << 16);
       continue;
     }
 
     std::uint32_t score = static_cast<std::uint32_t>(common::HandCategory::Flush) << 20;
     int shift = 16;
     int taken = 0;
-    for (int rankIndex = constants::N_rank_count - 1; rankIndex >= 0 && taken < 5; --rankIndex) {
-      if (hasRankBit(mask, rankIndex)) {
-        score |= static_cast<std::uint32_t>(rankIndex) << shift;
-        shift -= 4;
-        ++taken;
-      }
+    const auto descendingRanks = std::views::iota(0, constants::rankCount) | std::views::reverse;
+    const auto isPresentRank = [mask, hasRankBit](const int rankIndex) { return hasRankBit(mask, rankIndex); };
+    for (const int rankIndex : descendingRanks | std::views::filter(isPresentRank) | std::views::take(5)) {
+      score |= static_cast<std::uint32_t>(rankIndex) << shift;
+      shift -= 4;
+      ++taken;
     }
     ASSERT(taken == 5, std::format("taken=[{}] mask=[{}]", taken, mask));
     flushTable[mask] = score;
   }
+  return flushTable;
 }
 
-std::uint32_t Eval5NoFlush(std::span<const int, 5> ranks) {
+std::uint32_t Eval5NoFlush(const std::span<const std::uint8_t, 5> ranks) {
   ZoneScoped;
-  const auto isFullHouse = [](const std::array<int, constants::N_rank_count> &counts, const std::array<int, 5> &ordered) {
+  constexpr auto isFullHouse = [](const std::array<std::uint8_t, constants::rankCount> &counts, const std::array<std::uint8_t, 5> &ordered) {
     return counts[ordered[0]] == 3 && counts[ordered[1]] == 2;
   };
-  const auto isTwoPair = [](const std::array<int, constants::N_rank_count> &counts, const std::array<int, 5> &ordered) {
+  constexpr auto isTwoPair = [](const std::array<std::uint8_t, constants::rankCount> &counts, const std::array<std::uint8_t, 5> &ordered) {
     return counts[ordered[0]] == 2 && counts[ordered[1]] == 2;
   };
-  // Five distinct descending ranks starting with Ace (12) then Five (3) can only be A-5-4-3-2.
-  const auto isWheelStraight = [](int distinctCount, const std::array<int, 5> &ordered) {
+  constexpr auto isWheelStraight = [](const int distinctCount, const std::array<std::uint8_t, 5> &ordered) {
     return distinctCount == 5 && ordered[0] == 12 && ordered[1] == 3;
   };
-  // With 5 distinct descending ranks, a span of 4 (high - low == 4) guarantees 5 consecutive ranks.
-  const auto isStraight = [](int distinctCount, const std::array<int, 5> &ordered, bool wheel) {
+  constexpr auto isStraight = [](const int distinctCount, const std::array<std::uint8_t, 5> &ordered, const bool wheel) {
     return distinctCount == 5 && (ordered[0] - ordered[4] == 4 || wheel);
   };
+  constexpr auto isValidRank = [](const std::uint8_t rankIndex) { return rankIndex < constants::rankCount; };
+  constexpr auto isValidDistinctCount = [](const int count) { return count >= 2 && count <= 5; };
 
-  // gather counts of each rank
-  std::array<int, constants::N_rank_count> rankCounts{};
-  for (int cardIndex = 0; cardIndex < 5; ++cardIndex) {
-    PRECOND(ranks[cardIndex] >= 0 && ranks[cardIndex] < constants::N_rank_count, ranks[cardIndex]);
-    rankCounts[ranks[cardIndex]]++;
-    PRECOND(rankCounts[ranks[cardIndex]] <= constants::N_suit_count, rankCounts[ranks[cardIndex]]);
+  std::array<std::uint8_t, constants::rankCount> rankCounts{};
+  for (const std::uint8_t rankIndex : ranks) {
+    PRECOND(isValidRank(rankIndex), rankIndex);
+    ++rankCounts[rankIndex];
+    PRECOND(rankCounts[rankIndex] <= constants::suitCount, rankCounts[rankIndex]);
   }
 
-  // ordered ranks by how often they appear, most meaningful/powerful rank first
-  std::array<int, 5> orderedRanks{};
-  int distinctCount = 0; // distinct ranks, by (count desc, rank desc)
-  for (int targetCount = 4; targetCount >= 1; --targetCount)
-    for (int rankIndex = constants::N_rank_count - 1; rankIndex >= 0; --rankIndex)
-      if (rankCounts[rankIndex] == targetCount)
-        orderedRanks[distinctCount++] = rankIndex;
+  std::array<std::uint8_t, 5> orderedRanks{};
+  int distinctCount = 0;
+  for (const int targetCount : std::views::iota(1, constants::suitCount + 1) | std::views::reverse) {
+    for (const int rankIndex : std::views::iota(0, constants::rankCount) | std::views::reverse) {
+      if (rankCounts[static_cast<std::size_t>(rankIndex)] == targetCount) {
+        orderedRanks[static_cast<std::size_t>(distinctCount++)] = static_cast<std::uint8_t>(rankIndex);
+      }
+    }
+  }
 
-  ASSERT(distinctCount >= 2 && distinctCount <= 5, "at least 2 distinct ranks when there are 5 cards");
+  ASSERT(isValidDistinctCount(distinctCount), "at least 2 distinct ranks when there are 5 cards");
 
-  // find the category
   common::HandCategory category{};
-  if (rankCounts[orderedRanks[0]] == 4)
+  if (rankCounts[orderedRanks[0]] == 4) {
     category = common::HandCategory::Quads;
-  else if (isFullHouse(rankCounts, orderedRanks))
+  } else if (isFullHouse(rankCounts, orderedRanks)) {
     category = common::HandCategory::FullHouse;
-  else if (rankCounts[orderedRanks[0]] == 3)
+  } else if (rankCounts[orderedRanks[0]] == 3) {
     category = common::HandCategory::Trips;
-  else if (isTwoPair(rankCounts, orderedRanks))
+  } else if (isTwoPair(rankCounts, orderedRanks)) {
     category = common::HandCategory::TwoPair;
-  else if (rankCounts[orderedRanks[0]] == 2)
+  } else if (rankCounts[orderedRanks[0]] == 2) {
     category = common::HandCategory::Pair;
-  else {
+  } else {
     const bool wheel = isWheelStraight(distinctCount, orderedRanks);
     if (isStraight(distinctCount, orderedRanks, wheel)) {
       const std::uint32_t straightScore =
@@ -147,25 +164,29 @@ std::uint32_t Eval5NoFlush(std::span<const int, 5> ranks) {
   }
 
   std::uint32_t score = static_cast<std::uint32_t>(category) << 20;
-  for (int slotIndex = 0; slotIndex < distinctCount; ++slotIndex)
-    score |= static_cast<std::uint32_t>(orderedRanks[slotIndex]) << (16 - 4 * slotIndex);
+  for (const int slotIndex : std::views::iota(0, distinctCount)) {
+    score |= static_cast<std::uint32_t>(orderedRanks[static_cast<std::size_t>(slotIndex)]) << (16 - 4 * slotIndex);
+  }
 
   POSTCOND(common::GetCategory(score) == category, score);
   return score;
 }
 
-std::uint32_t BestOf7NoFlush(std::span<const int, constants::N_hand_card_count> ranks) {
+std::uint32_t BestOf7NoFlush(const std::span<const std::uint8_t, constants::handCardCount> ranks) {
   ZoneScoped;
-  const auto isIncludedCard = [](int cardIndex, int skipFirst, int skipSecond) { return cardIndex != skipFirst && cardIndex != skipSecond; };
+  constexpr auto isIncludedCard = [](const int cardIndex, const int skipFirst, const int skipSecond) {
+    return cardIndex != skipFirst && cardIndex != skipSecond;
+  };
 
   std::uint32_t best = 0;
-  for (int skipFirst = 0; skipFirst < constants::N_hand_card_count; ++skipFirst) {
-    for (int skipSecond = skipFirst + 1; skipSecond < constants::N_hand_card_count; ++skipSecond) {
-      std::array<int, 5> fiveCardRanks{};
+  for (const int skipFirst : std::views::iota(0, constants::handCardCount)) {
+    for (const int skipSecond : std::views::iota(skipFirst + 1, constants::handCardCount)) {
+      std::array<std::uint8_t, 5> fiveCardRanks{};
       int handIndex = 0;
-      for (int cardIndex = 0; cardIndex < constants::N_hand_card_count; ++cardIndex) {
-        if (isIncludedCard(cardIndex, skipFirst, skipSecond))
-          fiveCardRanks[handIndex++] = ranks[cardIndex];
+      for (const int cardIndex : std::views::iota(0, constants::handCardCount)) {
+        if (isIncludedCard(cardIndex, skipFirst, skipSecond)) {
+          fiveCardRanks[static_cast<std::size_t>(handIndex++)] = ranks[static_cast<std::size_t>(cardIndex)];
+        }
       }
       ASSERT(handIndex == 5, handIndex);
       best = std::max(best, Eval5NoFlush(fiveCardRanks));
@@ -175,15 +196,7 @@ std::uint32_t BestOf7NoFlush(std::span<const int, constants::N_hand_card_count> 
   return best;
 }
 
-EvaluatorDpHash::Tables::Tables() {
-  ZoneScoped;
-  std::array<std::uint8_t, constants::N_rank_count> rankCounts{};
-  {
-    ZoneScopedN("GenNoFlushTable");
-    GenNoFlushTable(0, constants::N_hand_card_count, rankCounts, noFlush);
-  }
-  BuildFlushTable(flush);
-}
+EvaluatorDpHash::Tables::Tables() : noFlush(BuildNoFlushTable()), flush(BuildFlushTable()) {}
 
 const EvaluatorDpHash::Tables &EvaluatorDpHash::GetTables() {
   ZoneScoped;
@@ -191,54 +204,59 @@ const EvaluatorDpHash::Tables &EvaluatorDpHash::GetTables() {
   return tables;
 }
 
-EvaluatorDpHash::EvaluatorDpHash() { (void)GetTables(); }
+EvaluatorDpHash::EvaluatorDpHash() { std::ignore = GetTables(); }
 
-std::uint32_t EvaluatorDpHash::Evaluate(std::span<const Card> cards) {
+std::uint32_t EvaluatorDpHash::Evaluate(const std::span<const Card> cards) {
   ZoneScoped;
-  PRECOND(cards.size() == constants::N_hand_card_count, std::format("cards_size=[{}] expected=[{}]", cards.size(), constants::N_hand_card_count));
-  // A suit forms a flush (or straight flush) iff at least 5 rank bits are set in its mask.
-  const auto hasFlushInSuit = [](std::uint16_t mask) { return std::popcount(mask) >= 5; };
+  constexpr auto hasFlushInSuit = [](const std::uint16_t mask) { return std::popcount(mask) >= 5; };
+  constexpr auto isFlushCategory = [](const common::HandCategory category) {
+    return category == common::HandCategory::Flush || category == common::HandCategory::StraightFlush;
+  };
+  constexpr auto isValidHash = [](const int hashValue) { return hashValue >= 0 && hashValue < noFlushTableSize; };
+
+  PRECOND(cards.size() == constants::handCardCount, std::format("cards_size=[{}] expected=[{}]", cards.size(), constants::handCardCount));
 
   const auto &tables = GetTables();
-  std::array<std::uint8_t, constants::N_rank_count> rankCounts{};
-  std::array<std::uint16_t, constants::N_suit_count> suitMask{};
+  std::array<std::uint8_t, constants::rankCount> rankCounts{};
+  std::array<std::uint16_t, constants::suitCount> suitMask{};
 
   for (const Card &card : cards) {
     const int rankIndex = common::RankToIndex(card.rank);
     const int suitIndex = common::SuitToIndex(card.suit);
-    PRECOND((suitMask[suitIndex] & (1u << rankIndex)) == 0,
+    PRECOND((suitMask[static_cast<std::size_t>(suitIndex)] & (1u << rankIndex)) == 0,
             std::format("rank=[{}] suit=[{}]", static_cast<int>(card.rank), static_cast<int>(card.suit)));
 
-    ++rankCounts[rankIndex];
-    ASSERT(rankCounts[rankIndex] <= constants::N_suit_count, std::format("rank_idx=[{}] count=[{}]", rankIndex, rankCounts[rankIndex]));
-    suitMask[suitIndex] |= static_cast<std::uint16_t>(1u << rankIndex);
+    ++rankCounts[static_cast<std::size_t>(rankIndex)];
+    ASSERT(rankCounts[static_cast<std::size_t>(rankIndex)] <= constants::suitCount,
+           std::format("rank_idx=[{}] count=[{}]", rankIndex, rankCounts[static_cast<std::size_t>(rankIndex)]));
+    suitMask[static_cast<std::size_t>(suitIndex)] |= static_cast<std::uint16_t>(1u << rankIndex);
   }
 
-  for (int suitIndex = 0; suitIndex < constants::N_suit_count; ++suitIndex) {
-    if (hasFlushInSuit(suitMask[suitIndex])) {
-      ASSERT(suitMask[suitIndex] < N_flush_table_size, std::format("suit_mask=[{}] table_size=[{}]", suitMask[suitIndex], N_flush_table_size));
-      const std::uint32_t score = tables.flush[suitMask[suitIndex]];
-      POSTCOND(common::GetCategory(score) == common::HandCategory::Flush || common::GetCategory(score) == common::HandCategory::StraightFlush,
-               std::format("score=[{}] category=[{}]", score, static_cast<int>(common::GetCategory(score))));
-      return score;
-    }
+  if (const auto flushSuitIterator = std::ranges::find_if(suitMask, hasFlushInSuit); flushSuitIterator != suitMask.end()) {
+    const std::uint16_t matchedMask = *flushSuitIterator;
+    ASSERT(matchedMask < flushTableSize, std::format("suit_mask=[{}] table_size=[{}]", matchedMask, flushTableSize));
+    const std::uint32_t score = tables.flush[matchedMask];
+    POSTCOND(isFlushCategory(common::GetCategory(score)),
+             std::format("score=[{}] category=[{}]", score, static_cast<int>(common::GetCategory(score))));
+    return score;
   }
 
-  const int hash = HashNQuinaryK(rankCounts.data(), constants::N_rank_count, constants::N_hand_card_count);
-  ASSERT(hash >= 0 && hash < N_no_flush_table_size, std::format("hash=[{}] table_size=[{}]", hash, N_no_flush_table_size));
-  const std::uint32_t score = tables.noFlush[hash];
-  POSTCOND(common::GetCategory(score) <= common::HandCategory::Quads, std::format("score=[{}] category=[{}]", score, static_cast<int>(common::GetCategory(score))));
+  const int hash = HashNQuinaryK(rankCounts, constants::handCardCount);
+  ASSERT(isValidHash(hash), std::format("hash=[{}] table_size=[{}]", hash, noFlushTableSize));
+  const std::uint32_t score = tables.noFlush[static_cast<std::size_t>(hash)];
+  POSTCOND(common::GetCategory(score) <= common::HandCategory::Quads,
+           std::format("score=[{}] category=[{}]", score, static_cast<int>(common::GetCategory(score))));
   return score;
 }
 
-std::uint32_t EvaluatorDpHash::Evaluate(const std::pair<Card, Card> &holeCards, std::span<const Card> communityCards) {
+std::uint32_t EvaluatorDpHash::Evaluate(const std::pair<Card, Card> &holeCards, const std::span<const Card> communityCards) {
   ZoneScoped;
-  PRECOND(communityCards.size() == constants::N_hand_card_count - 2,
-          std::format("community_cards_size=[{}] expected=[{}]", communityCards.size(), constants::N_hand_card_count - 2));
-  const std::array<Card, constants::N_hand_card_count> hand{
+  PRECOND(communityCards.size() == constants::communityCardCount,
+          std::format("community_cards_size=[{}] expected=[{}]", communityCards.size(), constants::communityCardCount));
+  const std::array<Card, constants::handCardCount> hand{
       holeCards.first, holeCards.second, communityCards[0], communityCards[1], communityCards[2], communityCards[3], communityCards[4],
   };
   return Evaluate(hand);
 }
 
-} // namespace poker::evaluator::dp_hash
+}

@@ -75,7 +75,7 @@ nlohmann_json::nlohmann_json
 Tracy::TracyClient
 )
 
-target_compile_definitions(PokerSimLib PRIVATE
+target_compile_definitions(PokerSimLib PUBLIC
     $<$<CONFIG:Debug>:SPDLOG_ACTIVE_LEVEL=SPDLOG_LEVEL_TRACE>
 )
 

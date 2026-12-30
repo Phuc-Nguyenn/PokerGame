@@ -2,24 +2,16 @@
 
 #include <cstdint>
 #include <string>
-#include <vector>
-
-#include "PlayerConfig.hpp"
 
 namespace poker::config {
 
 struct GameConfig {
   std::string hostname{};
-  int port{};
-  int number_of_players{};
-  std::uint32_t bb{};
-  std::uint32_t sb{};
-  std::uint32_t initial_money{};
+  std::uint16_t port{};
+  std::uint8_t numberOfPlayers{};
+  std::uint32_t bigBlind{};
+  std::uint32_t smallBlind{};
+  std::uint32_t initialMoney{};
 };
 
-struct AppConfig {
-  GameConfig game{};
-  std::vector<PlayerConfig> players{};
-};
-
-} // namespace poker::config
+}

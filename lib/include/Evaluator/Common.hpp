@@ -5,9 +5,9 @@
 #include "contract.hpp"
 
 #include <cstdint>
+#include <format>
 
-namespace poker::evaluator::common
-{
+namespace poker::evaluator::common {
 
 // Score = category << 20 | tiebreak ranks packed 4 bits each.
 enum class HandCategory : std::uint8_t {
@@ -22,34 +22,39 @@ enum class HandCategory : std::uint8_t {
   StraightFlush = 8,
 };
 
-// Maps poker::Rank to 0..12 ordered by strength (Two = 0, ..., King = 11, Ace = 12).
 inline constexpr int RankToIndex(const Rank rank) {
+  constexpr auto isValidRank = [](const Rank value) { return value >= Rank::Ace && value <= Rank::King; };
+  constexpr auto isValidRankIndex = [](const int value) { return value >= 0 && value < constants::rankCount; };
   if !consteval {
-    PRECOND(rank >= Rank::Ace && rank <= Rank::King, std::format("rank=[{}]", static_cast<int>(rank)));
+    PRECOND(isValidRank(rank), std::format("rank=[{}]", static_cast<int>(rank)));
   }
   const int rankIndex = rank == Rank::Ace ? 12 : static_cast<int>(rank) - 2;
   if !consteval {
-    POSTCOND(rankIndex >= 0 && rankIndex < constants::N_rank_count, std::format("idx=[{}] rank=[{}]", rankIndex, static_cast<int>(rank)));
+    POSTCOND(isValidRankIndex(rankIndex), std::format("idx=[{}] rank=[{}]", rankIndex, static_cast<int>(rank)));
   }
   return rankIndex;
 }
 
-// Maps poker::Suit to 0..3 (Spades = 0, Clubs = 1, Diamond = 2, Hearts = 3).
 inline constexpr int SuitToIndex(const Suit suit) {
+  constexpr auto isValidSuit = [](const Suit value) { return value >= Suit::Spades && value <= Suit::Hearts; };
+  constexpr auto isValidSuitIndex = [](const int value) { return value >= 0 && value < constants::suitCount; };
   if !consteval {
-    PRECOND(suit >= Suit::Spades && suit <= Suit::Hearts, std::format("suit=[{}]", static_cast<int>(suit)));
+    PRECOND(isValidSuit(suit), std::format("suit=[{}]", static_cast<int>(suit)));
   }
   const int suitIndex = static_cast<int>(suit) - 1;
   if !consteval {
-    POSTCOND(suitIndex >= 0 && suitIndex < constants::N_suit_count, std::format("idx=[{}] suit=[{}]", suitIndex, static_cast<int>(suit)));
+    POSTCOND(isValidSuitIndex(suitIndex), std::format("idx=[{}] suit=[{}]", suitIndex, static_cast<int>(suit)));
   }
   return suitIndex;
 }
 
-inline HandCategory GetCategory(std::uint32_t score) {
+inline HandCategory GetCategory(const std::uint32_t score) {
+  constexpr auto isValidCategory = [](const HandCategory value) {
+    return value >= HandCategory::HighCard && value <= HandCategory::StraightFlush;
+  };
   const auto category = static_cast<HandCategory>(score >> 20);
-  POSTCOND(category >= HandCategory::HighCard && category <= HandCategory::StraightFlush, static_cast<int>(category));
+  POSTCOND(isValidCategory(category), static_cast<int>(category));
   return category;
 }
 
-} // namespace poker::evaluator::common
+}

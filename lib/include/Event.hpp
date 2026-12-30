@@ -2,24 +2,28 @@
 
 #include "Common.hpp"
 #include "Types.hpp"
-#include "variant"
+
+#include <span>
+#include <string_view>
+#include <variant>
 
 namespace poker {
 
-// a snapshot of the player's public state other players can view at the end of a round
 struct PlayerSnapshot {
-  std::string_view id;
-  common::TMoney moneyWon;
-  common::TMoney totalPotContribution_;
-  bool foldedRound;
+  std::string_view id{};
+  common::TMoney moneyWon{0};
+  common::TMoney totalPotContribution{0};
+  bool foldedRound{false};
 };
 
 namespace events {
+
 struct ShowdownResult {
-  types::PlayerSnapshotContainer playersSnapshot;
-  common::RoundState stateSnapshot;
+  std::span<const PlayerSnapshot> playersSnapshot{};
+  const common::RoundState *stateSnapshot{nullptr};
 };
 
 using GameEvent = std::variant<ShowdownResult>;
-}; // namespace events
-}; // namespace poker
+
+}
+}

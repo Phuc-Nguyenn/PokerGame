@@ -16,4 +16,4 @@ public:
   static std::uint32_t Evaluate(const std::pair<Card, Card> &holeCards, std::span<const Card> communityCards);
 };
 
-} // namespace poker::evaluator::lut_hash
+}

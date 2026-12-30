@@ -1,47 +1,48 @@
 #include "Serializer.hpp"
+
+#include <charconv>
+#include <format>
 #include <nlohmann/json.hpp>
 #include <spdlog/spdlog.h>
-#include <sstream>
+#include <string_view>
+#include <system_error>
 #include <tracy/Tracy.hpp>
 
 namespace poker::serializer::json {
 
-std::optional<std::string> Serialize(common::Action a) {
-  switch (a.command) {
+std::expected<std::string, errors::AppError> Serialize(const common::Action action) {
+  switch (action.command) {
   case common::Command::Fold:
-    return "F";
+    return std::string{"F"};
   case common::Command::CheckCall:
-    return "C";
+    return std::string{"C"};
   case common::Command::Raise:
-    return "R" + std::to_string(a.amount);
+    return std::format("R{}", action.amount);
   }
-  std::ostringstream oss;
-  oss << a;
-  SPDLOG_CRITICAL("Failed to serialize action=[{}]", oss.view());
-  return std::nullopt;
+  SPDLOG_ERROR("action_serialize_failed command={}", static_cast<int>(action.command));
+  return std::unexpected(
+      errors::AppError(errors::SimError::SerializationFailed, std::format("unknown action command=[{}]", static_cast<int>(action.command))));
 }
 
-std::optional<std::string> Serialize(Suit s) {
-  switch (s) {
+std::expected<std::string, errors::AppError> Serialize(const Suit suit) {
+  switch (suit) {
   case Suit::Spades:
-    return "1";
+    return std::string{"1"};
   case Suit::Clubs:
-    return "2";
+    return std::string{"2"};
   case Suit::Diamond:
-    return "3";
+    return std::string{"3"};
   case Suit::Hearts:
-    return "4";
+    return std::string{"4"};
   case Suit::Unassigned:
-    return "Unassigned";
+    return std::string{"Unassigned"};
   }
-  std::ostringstream oss;
-  oss << s;
-  SPDLOG_CRITICAL("Failed to serialize suit=[{}] [{}]", static_cast<int>(s), oss.view());
-  return std::nullopt;
+  SPDLOG_ERROR("suit_serialize_failed suit={}", static_cast<int>(suit));
+  return std::unexpected(errors::AppError(errors::SimError::SerializationFailed, std::format("unknown suit=[{}]", static_cast<int>(suit))));
 }
 
-std::optional<char> Serialize(Rank r) {
-  switch (r) {
+std::expected<char, errors::AppError> Serialize(const Rank rank) {
+  switch (rank) {
   case Rank::Ace:
     return 'A';
   case Rank::Ten:
@@ -60,88 +61,101 @@ std::optional<char> Serialize(Rank r) {
   case Rank::Seven:
   case Rank::Eight:
   case Rank::Nine:
-    return '0' + static_cast<int>(r);
-  default:
+    return static_cast<char>('0' + static_cast<int>(rank));
+  case Rank::Unassigned:
     break;
   }
-  std::ostringstream oss;
-  oss << r;
-  SPDLOG_CRITICAL("Failed to serialize rank=[{}] [{}]", static_cast<int>(r), oss.view());
-  return std::nullopt;
+  SPDLOG_ERROR("rank_serialize_failed rank={}", static_cast<int>(rank));
+  return std::unexpected(errors::AppError(errors::SimError::SerializationFailed, std::format("invalid rank=[{}]", static_cast<int>(rank))));
 }
 
-std::optional<std::string> Serialize(Card c) {
-  auto rank = Serialize(c.rank);
-  auto suit = Serialize(c.suit);
-  if (!rank || !suit) {
-    std::ostringstream oss;
-    oss << c;
-    SPDLOG_CRITICAL("Failed to serialize card=[{}]", oss.view());
-    return std::nullopt;
+std::expected<std::string, errors::AppError> Serialize(const Card card) {
+  const auto rank = Serialize(card.rank);
+  if (!rank) {
+    return std::unexpected(rank.error());
   }
-  return std::string{*rank} + std::string{*suit};
+  const auto suit = Serialize(card.suit);
+  if (!suit) {
+    return std::unexpected(suit.error());
+  }
+  return std::string{*rank} + *suit;
 }
 
-std::vector<std::byte> JsonSerializer::Serialize(const poker::common::RoundState &state) {
+std::expected<std::vector<std::byte>, errors::AppError> JsonSerializer::Serialize(const common::RoundState &roundState) const {
   ZoneScoped;
-  SPDLOG_DEBUG("Serializing state");
-  nlohmann::json json;
-  json["board"] = {};
-  json["history"] = {};
-  for (const auto &card : state.communityCards) {
-    auto result = json::Serialize(card);
-    if (!result) {
-      SPDLOG_CRITICAL("Failed to serialize cards while serializing state");
-      return {};
+  nlohmann::json jsonObject;
+  jsonObject["board"] = nlohmann::json::array();
+  jsonObject["history"] = nlohmann::json::array();
+
+  for (const Card &card : roundState.CommunityCards()) {
+    auto serializedCard = json::Serialize(card);
+    if (!serializedCard) {
+      SPDLOG_ERROR("board_card_serialize_failed error=[{}]", serializedCard.error().what());
+      return std::unexpected(serializedCard.error());
     }
-    json["board"].emplace_back(std::move(*result));
+    jsonObject["board"].emplace_back(std::move(*serializedCard));
   }
 
-  for (const auto &action : state.prevActions) {
-    auto result = json::Serialize(action);
-    if (!result) {
-      SPDLOG_CRITICAL("Failed to serialize previous actions while serializing state");
-      return {};
+  for (const common::Action &action : roundState.prevActions) {
+    auto serializedAction = json::Serialize(action);
+    if (!serializedAction) {
+      SPDLOG_ERROR("history_action_serialize_failed error=[{}]", serializedAction.error().what());
+      return std::unexpected(serializedAction.error());
     }
-    json["history"].emplace_back(std::move(*result));
+    jsonObject["history"].emplace_back(std::move(*serializedAction));
   }
 
-  SPDLOG_DEBUG("Serialized state=[{}]", json.dump());
-
-  auto binary = json.dump();
-  auto ptr = reinterpret_cast<std::byte *>(binary.data());
-  return std::vector<std::byte>(ptr, ptr + binary.size());
+  const std::string serialized = jsonObject.dump();
+  SPDLOG_DEBUG("state_serialized payload=[{}]", serialized);
+  const auto *bytePtr = reinterpret_cast<const std::byte *>(serialized.data());
+  return std::vector<std::byte>(bytePtr, bytePtr + serialized.size());
 }
 
-std::optional<poker::common::Action> JsonSerializer::Deserialize(std::span<std::byte> payload) {
+std::expected<common::Action, errors::AppError> JsonSerializer::Deserialize(const std::span<const std::byte> payload) const {
   ZoneScoped;
-  SPDLOG_DEBUG("Deserializing payload");
-  nlohmann::json json = nlohmann::json::parse(payload);
-  SPDLOG_DEBUG("Json parsed payload into=[{}]", json.dump());
-  std::string str = json.get<std::string>();
-  if (str.empty()) {
-    return std::nullopt;
+  constexpr auto isInvalidJson = [](const nlohmann::json &jsonValue) { return jsonValue.is_discarded() || !jsonValue.is_string(); };
+  constexpr auto isInvalidAmount = [](const std::errc parseError, const char *parseEnd, const std::string_view amountView) {
+    return parseError != std::errc{} || parseEnd != amountView.data() + amountView.size();
+  };
+
+  const nlohmann::json parsedJson = nlohmann::json::parse(payload, nullptr, false);
+  if (isInvalidJson(parsedJson)) {
+    SPDLOG_ERROR("action_deserialize_failed reason=invalid_json payload_bytes={}", payload.size());
+    return std::unexpected(errors::AppError(errors::ClientError::BadRequest, "action payload is not a valid json string"));
   }
-  try {
-    switch (str.at(0)) {
-    case 'C':
-      return poker::common::Action{poker::common::Command::CheckCall};
-    case 'F':
-      return poker::common::Action{poker::common::Command::Fold};
-    case 'R': {
-      auto amount = std::stod(std::string{str.begin() + 1, str.end()});
-      return poker::common::Action{poker::common::Command::Raise, amount};
-    }
-    case 'A': {
-      auto amount = std::stod(std::string{str.begin() + 1, str.end()});
-      return poker::common::Action{poker::common::Command::Raise, amount};
-    }
-    }
-  } catch (const std::exception &e) {
-    SPDLOG_CRITICAL("unhandled exception occured when deserializing: [{}]", e.what());
-    return std::nullopt;
+
+  const std::string actionText = parsedJson.get<std::string>();
+  SPDLOG_DEBUG("action_payload_parsed text=[{}]", actionText);
+  if (actionText.empty()) {
+    return std::unexpected(errors::AppError(errors::ClientError::InvalidAction, "action payload is empty"));
   }
-  return std::nullopt;
+
+  const auto parseRaiseAmount = [&](const std::string_view amountView) -> std::expected<common::Action, errors::AppError> {
+    if (amountView.empty()) {
+      return std::unexpected(errors::AppError(errors::ClientError::InvalidAction, std::format("missing raise amount in action=[{}]", actionText)));
+    }
+    common::TMoney amount{0};
+    const auto [parseEnd, parseError] = std::from_chars(amountView.data(), amountView.data() + amountView.size(), amount);
+    if (isInvalidAmount(parseError, parseEnd, amountView)) {
+      SPDLOG_ERROR("action_deserialize_failed reason=invalid_amount text=[{}]", actionText);
+      return std::unexpected(errors::AppError(errors::ClientError::InvalidAction, std::format("invalid raise amount in action=[{}]", actionText)));
+    }
+    return common::Action{.command = common::Command::Raise, .amount = amount};
+  };
+
+  const std::string_view actionView{actionText};
+  switch (actionView.front()) {
+  case 'C':
+    return common::Action{.command = common::Command::CheckCall, .amount = 0};
+  case 'F':
+    return common::Action{.command = common::Command::Fold, .amount = 0};
+  case 'R':
+  case 'A':
+    return parseRaiseAmount(actionView.substr(1));
+  default:
+    SPDLOG_ERROR("action_deserialize_failed reason=unknown_command text=[{}]", actionText);
+    return std::unexpected(errors::AppError(errors::ClientError::InvalidAction, std::format("unknown action command in action=[{}]", actionText)));
+  }
 }
 
-} // namespace poker::serializer::json
+}

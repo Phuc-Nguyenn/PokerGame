@@ -1,40 +1,41 @@
 #pragma once
 
 #include "Common.hpp"
-#include <nlohmann/json.hpp>
-#include <nlohmann/json_fwd.hpp>
-#include <optional>
+#include "Error.hpp"
+
+#include <cstddef>
+#include <expected>
 #include <span>
-#include <spdlog/spdlog.h>
+#include <string>
 #include <vector>
 
 namespace poker::serializer {
 
 class ISerializer {
 public:
-  virtual std::vector<std::byte> Serialize(const poker::common::RoundState &rs) = 0;
+  virtual ~ISerializer() = default;
 
-  virtual std::optional<poker::common::Action> Deserialize(std::span<std::byte> payload) = 0;
+  virtual std::expected<std::vector<std::byte>, errors::AppError> Serialize(const common::RoundState &roundState) const = 0;
+
+  virtual std::expected<common::Action, errors::AppError> Deserialize(std::span<const std::byte> payload) const = 0;
 };
 
 namespace json {
 
-std::optional<std::string> Serialize(common::Action a);
+std::expected<std::string, errors::AppError> Serialize(common::Action action);
 
-std::optional<std::string> Serialize(Suit s);
+std::expected<std::string, errors::AppError> Serialize(Suit suit);
 
-std::optional<char> Serialize(Rank r);
+std::expected<char, errors::AppError> Serialize(Rank rank);
 
-std::optional<std::string> Serialize(Card c);
+std::expected<std::string, errors::AppError> Serialize(Card card);
 
 class JsonSerializer : public ISerializer {
 public:
-  std::vector<std::byte> Serialize(const poker::common::RoundState &state) override;
+  std::expected<std::vector<std::byte>, errors::AppError> Serialize(const common::RoundState &roundState) const override;
 
-  std::optional<poker::common::Action> Deserialize(std::span<std::byte> payload) override;
-
-private:
+  std::expected<common::Action, errors::AppError> Deserialize(std::span<const std::byte> payload) const override;
 };
 
-} // namespace json
-}; // namespace poker::serializer
+}
+}

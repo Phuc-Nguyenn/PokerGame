@@ -4,27 +4,27 @@ namespace poker {
 namespace errors {
 
 const std::error_category &GetSimErrorCategory() {
-  static SimErrorCategory instance;
+  static const SimErrorCategory instance;
   return instance;
 }
 
 const std::error_category &GetClientErrorCategory() {
-  static ClientErrorCategory instance;
+  static const ClientErrorCategory instance;
   return instance;
 }
 
 const std::error_category &GetConfigErrorCategory() {
-  static ConfigErrorCategory instance;
+  static const ConfigErrorCategory instance;
   return instance;
 }
 
 const std::error_category &GetConnectionErrorCategory() {
-  static ConnectionErrorCategory instance;
+  static const ConnectionErrorCategory instance;
   return instance;
 }
 
-std::string SimErrorCategory::message(int ev) const {
-  switch (static_cast<SimError>(ev)) {
+std::string SimErrorCategory::message(const int errorValue) const {
+  switch (static_cast<SimError>(errorValue)) {
   case SimError::NoError:
     return "No error";
   case SimError::NoAction:
@@ -35,13 +35,15 @@ std::string SimErrorCategory::message(int ev) const {
     return "No cards left";
   case SimError::NoEligiblePlayersInShowdownTier:
     return "No eligible players in showdown tier";
+  case SimError::SerializationFailed:
+    return "Failed to serialize game state";
   default:
     return "Unknown error";
   }
 }
 
-std::string ClientErrorCategory::message(int ev) const {
-  switch (static_cast<ClientError>(ev)) {
+std::string ClientErrorCategory::message(const int errorValue) const {
+  switch (static_cast<ClientError>(errorValue)) {
   case ClientError::NoError:
     return "No error";
   case ClientError::BadRequest:
@@ -59,8 +61,8 @@ std::string ClientErrorCategory::message(int ev) const {
   }
 }
 
-std::string ConfigErrorCategory::message(int ev) const {
-  switch (static_cast<ConfigError>(ev)) {
+std::string ConfigErrorCategory::message(const int errorValue) const {
+  switch (static_cast<ConfigError>(errorValue)) {
   case ConfigError::NoError:
     return "No error";
   case ConfigError::FileOpenFailed:
@@ -82,8 +84,8 @@ std::string ConfigErrorCategory::message(int ev) const {
   }
 }
 
-std::string ConnectionErrorCategory::message(int ev) const {
-  switch (static_cast<ConnectionError>(ev)) {
+std::string ConnectionErrorCategory::message(const int errorValue) const {
+  switch (static_cast<ConnectionError>(errorValue)) {
   case ConnectionError::NoError:
     return "No error";
   case ConnectionError::ResolveFailed:
@@ -101,21 +103,13 @@ std::string ConnectionErrorCategory::message(int ev) const {
   }
 }
 
-std::error_code make_error_code(poker::errors::SimError e) {
-  return {static_cast<int>(e), poker::errors::GetSimErrorCategory()};
-}
+std::error_code make_error_code(const SimError error) { return {static_cast<int>(error), GetSimErrorCategory()}; }
 
-std::error_code make_error_code(poker::errors::ClientError e) {
-  return {static_cast<int>(e), poker::errors::GetClientErrorCategory()};
-}
+std::error_code make_error_code(const ClientError error) { return {static_cast<int>(error), GetClientErrorCategory()}; }
 
-std::error_code make_error_code(poker::errors::ConfigError e) {
-  return {static_cast<int>(e), poker::errors::GetConfigErrorCategory()};
-}
+std::error_code make_error_code(const ConfigError error) { return {static_cast<int>(error), GetConfigErrorCategory()}; }
 
-std::error_code make_error_code(poker::errors::ConnectionError e) {
-  return {static_cast<int>(e), poker::errors::GetConnectionErrorCategory()};
-}
+std::error_code make_error_code(const ConnectionError error) { return {static_cast<int>(error), GetConnectionErrorCategory()}; }
 
-} // namespace errors
-} // namespace poker
+}
+}

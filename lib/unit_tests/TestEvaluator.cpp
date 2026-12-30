@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include "Card.hpp"
+#include "Constants.hpp"
 #include "Evaluator/EvaluatorDpHash.hpp"
 #include "Evaluator/EvaluatorLutHash.hpp"
 #include "Types.hpp"
@@ -8,6 +9,7 @@
 #include <algorithm>
 #include <array>
 #include <cstddef>
+#include <ranges>
 #include <span>
 #include <string_view>
 #include <utility>
@@ -15,10 +17,10 @@
 
 namespace {
 
-using Hand7 = std::array<poker::Card, 7>;
+using Hand7 = std::array<poker::Card, poker::constants::handCardCount>;
 
-constexpr poker::Rank CharToRank(const char c) {
-  switch (c) {
+constexpr poker::Rank CharToRank(const char rankChar) {
+  switch (rankChar) {
   case '2':
     return poker::Rank::Two;
   case '3':
@@ -50,20 +52,23 @@ constexpr poker::Rank CharToRank(const char c) {
   }
 }
 
-constexpr poker::Suit SuitFromIndex(const std::size_t idx) { return static_cast<poker::Suit>((idx % 4) + 1); }
+constexpr poker::Suit SuitFromIndex(const std::size_t slotIndex) {
+  return static_cast<poker::Suit>((slotIndex % poker::constants::suitCount) + 1);
+}
 
 constexpr poker::Card MakeCard(const char rankChar, const poker::Suit suit) { return poker::Card{suit, CharToRank(rankChar)}; }
 
 constexpr Hand7 MakeOffsuitHand(const std::string_view ranks7) {
-  std::array<poker::Rank, 7> ranks{};
-  for (std::size_t i = 0; i < 7; ++i) {
-    ranks[i] = CharToRank(ranks7[i]);
+  std::array<poker::Rank, poker::constants::handCardCount> ranks{};
+  for (const auto [cardIndex, rank] : std::views::enumerate(ranks)) {
+    rank = CharToRank(ranks7[static_cast<std::size_t>(cardIndex)]);
   }
   std::ranges::sort(ranks);
 
   Hand7 hand{};
-  for (std::size_t i = 0; i < 7; ++i) {
-    hand[i] = poker::Card{SuitFromIndex(i), ranks[i]};
+  for (const auto [cardIndex, card] : std::views::enumerate(hand)) {
+    const auto unsignedIndex = static_cast<std::size_t>(cardIndex);
+    card = poker::Card{SuitFromIndex(unsignedIndex), ranks[unsignedIndex]};
   }
   return hand;
 }
@@ -71,24 +76,24 @@ constexpr Hand7 MakeOffsuitHand(const std::string_view ranks7) {
 constexpr Hand7 MakeSuitedHand(const std::string_view suitedRanks, const std::string_view offRanks,
                                const poker::Suit flushSuit = poker::Suit::Spades) {
   Hand7 hand{};
-  std::size_t idx = 0;
-  for (const char c : suitedRanks) {
-    hand[idx++] = MakeCard(c, flushSuit);
+  std::size_t slotIndex = 0;
+  for (const char rankChar : suitedRanks) {
+    hand[slotIndex++] = MakeCard(rankChar, flushSuit);
   }
-  const auto flushIdx = static_cast<std::size_t>(flushSuit) - 1;
-  for (std::size_t i = 0; i < offRanks.size(); ++i) {
-    hand[idx++] = MakeCard(offRanks[i], SuitFromIndex(flushIdx + 1 + i));
+  const auto flushIndex = static_cast<std::size_t>(flushSuit) - 1;
+  for (const auto [offIndex, rankChar] : std::views::enumerate(offRanks)) {
+    hand[slotIndex++] = MakeCard(rankChar, SuitFromIndex(flushIndex + 1 + static_cast<std::size_t>(offIndex)));
   }
   return hand;
 }
 
-template <poker::types::Evaluator T>
-class TestEvaluator : public ::testing::Test {
+template <poker::types::Evaluator EvaluatorType> class TestEvaluator : public ::testing::Test {
 protected:
-  static auto Evaluate(Hand7 cards) { return T::Evaluate(std::span<poker::Card>{cards}); }
+  static auto Evaluate(const Hand7 &cards) { return EvaluatorType::Evaluate(std::span<const poker::Card>{cards}); }
 
-  static auto EvaluateSplit(std::pair<poker::Card, poker::Card> holeCards, std::array<poker::Card, 5> communityCards) {
-    return T::Evaluate(holeCards, std::span<poker::Card>{communityCards});
+  static auto EvaluateSplit(const std::pair<poker::Card, poker::Card> &holeCards,
+                            const std::array<poker::Card, poker::constants::communityCardCount> &communityCards) {
+    return EvaluatorType::Evaluate(holeCards, std::span<const poker::Card>{communityCards});
   }
 };
 
@@ -146,20 +151,23 @@ TYPED_TEST_P(TestEvaluator, OrdersHandsCorrectly) {
       MakeSuitedHand("AKQJT", "23"),
   };
 
-  std::vector<decltype(this->Evaluate(orderedHands.front()))> scores;
-  std::vector<decltype(this->Evaluate(orderedHands.front()))> splitScores;
+  using ScoreType = decltype(this->Evaluate(orderedHands.front()));
+  std::vector<ScoreType> scores;
+  std::vector<ScoreType> splitScores;
   scores.reserve(orderedHands.size());
   splitScores.reserve(orderedHands.size());
 
-  for (const Hand7 &h : orderedHands) {
-    scores.push_back(this->Evaluate(h));
-    splitScores.push_back(this->EvaluateSplit({h[0], h[1]}, {h[2], h[3], h[4], h[5], h[6]}));
-  }
+  const auto evaluateHand = [this](const Hand7 &hand) { return this->Evaluate(hand); };
+  const auto evaluateSplitHand = [this](const Hand7 &hand) {
+    return this->EvaluateSplit({hand[0], hand[1]}, {hand[2], hand[3], hand[4], hand[5], hand[6]});
+  };
+  std::ranges::transform(orderedHands, std::back_inserter(scores), evaluateHand);
+  std::ranges::transform(orderedHands, std::back_inserter(splitScores), evaluateSplitHand);
 
-  for (std::size_t i = 1; i < orderedHands.size(); ++i) {
-    SCOPED_TRACE(i);
-    EXPECT_LT(scores[i - 1], scores[i]);
-    EXPECT_LT(splitScores[i - 1], splitScores[i]);
+  for (const std::size_t handIndex : std::views::iota(std::size_t{1}, orderedHands.size())) {
+    SCOPED_TRACE(handIndex);
+    EXPECT_LT(scores[handIndex - 1], scores[handIndex]);
+    EXPECT_LT(splitScores[handIndex - 1], splitScores[handIndex]);
   }
 }
 
@@ -245,14 +253,13 @@ TYPED_TEST_P(TestEvaluator, EquivalentHandsHaveSameScore) {
       },
   };
 
-  for (std::size_t groupIdx = 0; groupIdx < equivalentGroups.size(); ++groupIdx) {
-    SCOPED_TRACE(groupIdx);
-    const auto &group = equivalentGroups[groupIdx];
+  for (const auto [groupIndex, group] : std::views::enumerate(equivalentGroups)) {
+    SCOPED_TRACE(groupIndex);
     const auto expectedScore = this->Evaluate(group.front());
 
-    for (std::size_t handIdx = 0; handIdx < group.size(); ++handIdx) {
-      SCOPED_TRACE(handIdx);
-      EXPECT_EQ(this->Evaluate(group[handIdx]), expectedScore);
+    for (const auto [handIndex, hand] : std::views::enumerate(group)) {
+      SCOPED_TRACE(handIndex);
+      EXPECT_EQ(this->Evaluate(hand), expectedScore);
     }
 
     Hand7 reversed = group.front();
@@ -260,8 +267,8 @@ TYPED_TEST_P(TestEvaluator, EquivalentHandsHaveSameScore) {
     EXPECT_EQ(this->Evaluate(reversed), expectedScore);
 
     Hand7 rotated = group.front();
-    for (std::size_t rot = 0; rot < rotated.size(); ++rot) {
-      SCOPED_TRACE(rot);
+    for (const std::size_t rotationIndex : std::views::iota(std::size_t{0}, rotated.size())) {
+      SCOPED_TRACE(rotationIndex);
       EXPECT_EQ(this->Evaluate(rotated), expectedScore);
       EXPECT_EQ(this->EvaluateSplit({rotated[0], rotated[1]}, {rotated[2], rotated[3], rotated[4], rotated[5], rotated[6]}), expectedScore);
       std::ranges::rotate(rotated, rotated.begin() + 1);

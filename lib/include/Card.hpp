@@ -1,15 +1,19 @@
 #pragma once
+
 #include "Constants.hpp"
 #include "contract.hpp"
+
 #include <array>
 #include <cstddef>
 #include <cstdint>
 #include <ostream>
+#include <ranges>
+
 namespace poker {
 
 enum class Suit : std::uint8_t { Unassigned = 0, Spades, Clubs, Diamond, Hearts };
 
-std::ostream &operator<<(std::ostream &o, Suit s);
+std::ostream &operator<<(std::ostream &output, Suit suit);
 
 enum class Rank : std::uint8_t {
   Unassigned = 0,
@@ -28,7 +32,7 @@ enum class Rank : std::uint8_t {
   King = 13
 };
 
-std::ostream &operator<<(std::ostream &o, Rank r);
+std::ostream &operator<<(std::ostream &output, Rank rank);
 
 struct Card {
   Suit suit{};
@@ -37,28 +41,28 @@ struct Card {
   constexpr bool operator==(const Card &other) const = default;
   constexpr std::uint8_t ToIdx() const;
   static constexpr const Card &CardAtIdx(std::size_t cardIndex);
-  static constexpr const std::array<Card, constants::N_deck_size> &AllCards();
+  static constexpr const std::array<Card, constants::deckSize> &AllCards();
 };
 
 namespace detail {
 
-consteval std::array<Card, constants::N_deck_size> GenerateCards() {
+consteval std::array<Card, constants::deckSize> GenerateCards() {
   constexpr auto makeCardAtIdx = [](const std::size_t cardIndex) {
-    const auto suit = static_cast<Suit>((cardIndex / constants::N_rank_count) + 1);
-    const auto rank = static_cast<Rank>((cardIndex % constants::N_rank_count) + 1);
+    const auto suit = static_cast<Suit>((cardIndex / constants::rankCount) + 1);
+    const auto rank = static_cast<Rank>((cardIndex % constants::rankCount) + 1);
     return Card{suit, rank};
   };
 
-  std::array<Card, constants::N_deck_size> generatedCards{};
-  for (std::size_t cardIndex = 0; cardIndex < generatedCards.size(); ++cardIndex) {
-    generatedCards[cardIndex] = makeCardAtIdx(cardIndex);
+  std::array<Card, constants::deckSize> generatedCards{};
+  for (const auto [cardIndex, card] : std::views::enumerate(generatedCards)) {
+    card = makeCardAtIdx(static_cast<std::size_t>(cardIndex));
   }
   return generatedCards;
 }
 
-inline constexpr std::array<Card, constants::N_deck_size> kAllCards = GenerateCards();
+inline constexpr std::array<Card, constants::deckSize> allCards = GenerateCards();
 
-} // namespace detail
+}
 
 inline constexpr std::uint8_t Card::ToIdx() const {
   constexpr auto isValidSuit = [](const Suit value) { return value >= Suit::Spades && value <= Suit::Hearts; };
@@ -69,24 +73,24 @@ inline constexpr std::uint8_t Card::ToIdx() const {
   }
   const int suitIndex = static_cast<int>(suit) - 1;
   const int rankIndex = static_cast<int>(rank) - 1;
-  return static_cast<std::uint8_t>((suitIndex * constants::N_rank_count) + rankIndex);
+  return static_cast<std::uint8_t>((suitIndex * constants::rankCount) + rankIndex);
 }
 
 inline constexpr const Card &Card::CardAtIdx(const std::size_t cardIndex) {
   if !consteval {
-    PRECOND(cardIndex < constants::N_deck_size, cardIndex);
+    PRECOND(cardIndex < constants::deckSize, cardIndex);
   }
-  return detail::kAllCards[cardIndex];
+  return detail::allCards[cardIndex];
 }
 
-inline constexpr const std::array<Card, constants::N_deck_size> &Card::AllCards() { return detail::kAllCards; }
+inline constexpr const std::array<Card, constants::deckSize> &Card::AllCards() { return detail::allCards; }
 
-static_assert(Card::AllCards().size() == constants::N_deck_size);
+static_assert(Card::AllCards().size() == constants::deckSize);
 static_assert(Card::CardAtIdx(0) == Card{Suit::Spades, Rank::Ace});
-static_assert(Card::CardAtIdx(constants::N_deck_size - 1) == Card{Suit::Hearts, Rank::King});
+static_assert(Card::CardAtIdx(constants::deckSize - 1) == Card{Suit::Hearts, Rank::King});
 static_assert(Card::CardAtIdx(0).ToIdx() == 0);
-static_assert(Card::CardAtIdx(constants::N_deck_size - 1).ToIdx() == constants::N_deck_size - 1);
+static_assert(Card::CardAtIdx(constants::deckSize - 1).ToIdx() == constants::deckSize - 1);
 
-std::ostream &operator<<(std::ostream &o, Card c);
+std::ostream &operator<<(std::ostream &output, Card card);
 
-} // namespace poker
+}
