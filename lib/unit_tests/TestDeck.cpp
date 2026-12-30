@@ -1,6 +1,9 @@
 #include <gtest/gtest.h>
 
+#include <set>
+
 #include "Card.hpp"
+#include "Constants.hpp"
 #include "Deck.hpp"
 #include "Error.hpp"
 
@@ -119,4 +122,22 @@ TEST(TestDeck, AllCardsHaveValidSuitAndRankDistribution) {
   for (int count : rankCounts) {
     ASSERT_EQ(count, 4);
   }
+}
+
+TEST(TestDeck, CompileTimeCardsMatchCardAtIdxAndRoundTripToIdx) {
+  const auto &allCards = poker::Card::AllCards();
+  ASSERT_EQ(allCards.size(), static_cast<std::size_t>(poker::constants::N_deck_size));
+
+  std::set<std::pair<poker::Rank, poker::Suit>> seenCards;
+  for (std::size_t cardIndex = 0; cardIndex < allCards.size(); ++cardIndex) {
+    const poker::Card &card = poker::Card::CardAtIdx(cardIndex);
+    ASSERT_EQ(card, allCards[cardIndex]);
+    ASSERT_EQ(card.ToIdx(), cardIndex);
+    ASSERT_GE(card.suit, poker::Suit::Spades);
+    ASSERT_LE(card.suit, poker::Suit::Hearts);
+    ASSERT_GE(card.rank, poker::Rank::Ace);
+    ASSERT_LE(card.rank, poker::Rank::King);
+    ASSERT_TRUE(seenCards.emplace(card.rank, card.suit).second);
+  }
+  ASSERT_EQ(seenCards.size(), static_cast<std::size_t>(poker::constants::N_deck_size));
 }

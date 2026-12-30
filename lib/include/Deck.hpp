@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Card.hpp"
+#include "Constants.hpp"
 #include "Error.hpp"
 #include <algorithm>
 #include <array>
@@ -11,7 +12,7 @@
 
 namespace poker {
 
-static constexpr std::uint8_t DECK_SIZE = 52;
+static constexpr std::uint8_t DECK_SIZE = static_cast<std::uint8_t>(constants::N_deck_size);
 
 /**
  * Forward declarations
@@ -50,16 +51,10 @@ public:
 
   using DeckType = std::array<DeckCard, DECK_SIZE>;
   DeckType deck_{};
-  static constexpr Card CardAtIdx(Deck::IthCard ith) {
-    return Card{static_cast<Suit>((ith / 13) + 1), static_cast<Rank>((ith % 13) + 1)};
-  };
 
-  static constexpr DeckType::iterator GetNthCardInDeck(DeckType &deck, IthCard card) {
+  inline constexpr DeckType::iterator GetNthCardInDeck(DeckType &deck, IthCard card) {
     std::uint8_t count = 0;
-    return std::ranges::find_if(
-        deck,
-        [&count = count, &nth = card](const bool &inDeck) { return inDeck && count++ == nth; },
-        &DeckCard::inDeck);
+    return std::ranges::find_if(deck, [&count = count, &nth = card](const bool &inDeck) { return inDeck && count++ == nth; }, &DeckCard::inDeck);
   }
 
   std::uint8_t numCardsLeft_{DECK_SIZE};

@@ -1,13 +1,13 @@
 #include <gtest/gtest.h>
 
 #include "Card.hpp"
-#include "Evaluator/Evaluator.hpp"
+#include "Evaluator/EvaluatorDpHash.hpp"
+#include "Evaluator/EvaluatorLutHash.hpp"
 #include "Types.hpp"
 
 #include <algorithm>
 #include <array>
 #include <cstddef>
-#include <cstdint>
 #include <span>
 #include <string_view>
 #include <utility>
@@ -271,7 +271,7 @@ TYPED_TEST_P(TestEvaluator, EquivalentHandsHaveSameScore) {
 
 REGISTER_TYPED_TEST_SUITE_P(TestEvaluator, OrdersHandsCorrectly, EquivalentHandsHaveSameScore);
 
-using EvaluatorTypes = ::testing::Types<poker::evaluator::Evaluator>;
+using EvaluatorTypes = ::testing::Types<poker::evaluator::dp_hash::EvaluatorDpHash, poker::evaluator::lut_hash::EvaluatorLutHash>;
 
 INSTANTIATE_TYPED_TEST_SUITE_P(DefaultEvaluator, TestEvaluator, EvaluatorTypes);
 

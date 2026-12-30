@@ -8,8 +8,8 @@
 namespace poker {
 
 Deck::Deck() : rd_{}, gen_{rd_()} {
-  for (Deck::IthCard i = 0; i < DECK_SIZE; ++i) {
-    deck_.at(i) = {CardAtIdx(i), true};
+  for (Deck::IthCard cardIndex = 0; cardIndex < DECK_SIZE; ++cardIndex) {
+    deck_[cardIndex] = {Card::CardAtIdx(cardIndex), true};
   }
 }
 

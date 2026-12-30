@@ -41,8 +41,8 @@ struct StubPlayerConfig {
 // Register a New Player's Config:
 
 using PlayerConfigs = detail::PlayerConfigRegistry<HttpPlayerConfig, StubPlayerConfig>;
-using PlayerConfig = PlayerConfigs::Variant;
 
 // ----------------------------------------------------------------------------------------------------------------------------------------------------
 
+using PlayerConfig = PlayerConfigs::Variant;
 } // namespace poker::config

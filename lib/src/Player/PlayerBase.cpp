@@ -1,5 +1,6 @@
 #include "PlayerBase.hpp"
 #include "GameConfig.hpp"
+#include "contract.hpp"
 
 #include <algorithm>
 #include <format>

@@ -1,5 +1,6 @@
 #include "PokerGame.hpp"
 #include "Error.hpp"
+#include "Evaluator/EvaluatorDpHash.hpp"
 #include "GameConfig.hpp"
 #include "HttpPlayer.hpp"
 #include "PlayerBase.hpp"
